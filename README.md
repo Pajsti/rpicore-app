@@ -131,3 +131,7 @@ Toolchain: AGP 9.5, Kotlin 2.4, compileSdk 37, targetSdk 36. More notes (in Czec
 
 To point a phone connected by USB at the fake server, run `adb reverse tcp:18888 tcp:18888`, then
 use `http://127.0.0.1:18888` with the password `rpicore` in the app.
+
+## License
+
+[MIT](LICENSE). Spotify Soloist and other third-party programs the installer downloads keep their own licenses.
