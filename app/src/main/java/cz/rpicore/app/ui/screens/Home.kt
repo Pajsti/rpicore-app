@@ -1,0 +1,190 @@
+package cz.rpicore.app.ui.screens
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import cz.rpicore.app.core.json.*
+import cz.rpicore.app.ui.*
+import cz.rpicore.app.ui.components.*
+import cz.rpicore.app.ui.theme.LocalSemantic
+import kotlinx.serialization.json.JsonObject
+
+// ---------------------------------------------------------------- Chytrá domácnost
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SmartHomeScreen() = ConfigModulePage("smarthome") { cfg, running, actions, reload ->
+    val g = LocalGraph.current
+    val ha = cfg["ha"].obj; val sen = cfg["sensors"].obj; val mq = cfg["mqtt"].obj
+    val overview = rememberLoad("ov", pollMs = 15_000, enabled = running) { g.api.call("smarthome", "get_overview").obj }
+    val rules = rememberLoad("rules", enabled = running) { g.api.call("smarthome", "list_rules").objects() }
+    val confirm = rememberConfirm()
+
+    overview.data?.entries?.take(8)?.takeIf { it.isNotEmpty() }?.let { vals ->
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            vals.forEach { (k, v) ->
+                SectionCard(modifier = Modifier.widthIn(min = 140.dp).weight(1f)) {
+                    Text(k.removePrefix("sensor."), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("${v["value"].str ?: "—"} ${v["unit"].str.orEmpty()}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+
+    var haEn by remember { mutableStateOf(ha?.get("enabled").bool == true) }
+    var url by remember { mutableStateOf(ha?.get("url").str ?: "http://homeassistant.local:8123") }
+    var tok by remember { mutableStateOf(ha?.get("token").str.orEmpty()) }
+    var ent by remember { mutableStateOf(ha?.get("entities").strings().joinToString("\n")) }
+    SectionCard("Home Assistant", Icons.Default.Home) {
+        ToggleRow("Propojení s Home Assistantem", haEn, { haEn = it })
+        Field("URL", url, { url = it })
+        Field("Long-lived token", tok, { tok = it }, password = true)
+        Field("Sledované entity (jedna na řádek)", ent, { ent = it }, singleLine = false, placeholder = "sensor.obyvak_teplota", mono = true)
+        Buttons {
+            Button(onClick = { actions.run("ha", "Uloženo – restartuj modul") { g.api.setConfig("smarthome", mapOf("ha.enabled" to haEn, "ha.url" to url, "ha.token" to tok,
+                "ha.entities" to ent.lines().map { it.trim() }.filter { it.isNotEmpty() })) } }) { Text("Uložit") }
+            OutlinedButton(onClick = { if (!running) actions.toast("Nejdřív spusť modul") else actions.run("hatest", "Home Assistant odpovídá ✓", refresh = false) { g.api.call("smarthome", "ha_get_state", "sun.sun", timeoutMs = 20_000) } }) { Text("Otestovat spojení") }
+        }
+    }
+    val dht = sen?.get("dht22").obj; val bmp = sen?.get("bmp280").obj
+    var dhtEn by remember { mutableStateOf(dht?.get("enabled").bool == true) }
+    var bmpEn by remember { mutableStateOf(bmp?.get("enabled").bool == true) }
+    SectionCard("Lokální senzory", Icons.Default.Thermostat) {
+        ToggleRow("DHT22 (teplota + vlhkost)", dhtEn, { v -> dhtEn = v; actions.run("dht", "Uloženo") { g.api.setConfig("smarthome", mapOf("sensors.dht22.enabled" to v)) } },
+            "GPIO ${dht?.get("pin").str ?: "4"} · vyžaduje Adafruit_DHT")
+        ToggleRow("BMP280 (teplota)", bmpEn, { v -> bmpEn = v; actions.run("bmp", "Uloženo") { g.api.setConfig("smarthome", mapOf("sensors.bmp280.enabled" to v)) } },
+            "I²C ${bmp?.get("i2c_address").str ?: "0x76"}")
+        Note("Po změně restartuj modul.")
+    }
+    var mqEn by remember { mutableStateOf(mq?.get("enabled").bool == true) }
+    var mh by remember { mutableStateOf(mq?.get("host").str ?: "localhost") }
+    var mp by remember { mutableStateOf(mq?.get("port").str ?: "1883") }
+    var mu by remember { mutableStateOf(mq?.get("username").str.orEmpty()) }
+    var mpw by remember { mutableStateOf(mq?.get("password").str.orEmpty()) }
+    SectionCard("MQTT", Icons.Default.Send) {
+        ToggleRow("Publikovat do MQTT", mqEn, { mqEn = it }, "Hodnoty senzorů → ${mq?.get("prefix").str ?: "rpicore"}/…")
+        Field("Server", mh, { mh = it }); Field("Port", mp, { mp = it.filter(Char::isDigit) }, number = true)
+        Field("Uživatel", mu, { mu = it }); Field("Heslo", mpw, { mpw = it }, password = true)
+        Button(onClick = { actions.run("mqtt", "Uloženo – restartuj modul") { g.api.setConfig("smarthome", mapOf("mqtt.enabled" to mqEn, "mqtt.host" to mh,
+            "mqtt.port" to (mp.toIntOrNull() ?: 1883), "mqtt.username" to mu, "mqtt.password" to mpw)) } }) { Text("Uložit") }
+    }
+    var rn by remember { mutableStateOf("") }; var re by remember { mutableStateOf("") }; var ro by remember { mutableStateOf(">") }
+    var rv by remember { mutableStateOf("") }; var ra by remember { mutableStateOf("") }
+    SectionCard("Pravidla", Icons.Default.Bolt) {
+        val l = rules.data.orEmpty()
+        if (l.isEmpty()) Empty(if (running) "Žádná pravidla" else "Modul neběží")
+        l.forEach { r ->
+            ListRow(r["name"].str.orEmpty(), "${r["entity"].str} ${r["operator"].str} ${r["value"].str} → ${r["action"].str}", Icons.Default.Bolt) {
+                SmallIconButton(Icons.Default.Delete, "Smazat", { confirm.ask("Smazat pravidlo?") { actions.run("shdel", "Smazáno", onDone = { rules.reload() }) { g.api.call("smarthome", "remove_rule", r["id"].str, cls = IDEMP) } } })
+            }
+        }
+        Divider()
+        Field("Název", rn, { rn = it }); Field("Entita", re, { re = it }, placeholder = "sensor.temperature", mono = true)
+        Choice("Podmínka", listOf(">", "<", ">=", "<=", "==", "!=", "contains").map { it to it }, ro) { ro = it }
+        Field("Hodnota", rv, { rv = it }, placeholder = "25")
+        Field("Akce", ra, { ra = it }, placeholder = "ha:light/turn_on/light.obyvak", mono = true, hint = "ha:domain/service/entity · event:název · shell:příkaz")
+        Button(onClick = { if (!running) actions.toast("Nejdřív spusť modul") else actions.run("shadd", "Pravidlo přidáno", onDone = { rules.reload(); rn = ""; re = ""; rv = ""; ra = "" }) {
+            g.api.call("smarthome", "add_rule", rn, re, ro, rv, ra, cls = UNSAFE_) } }) { Icon(Icons.Default.Add, null); Text("Přidat pravidlo") }
+    }
+    confirm.Dialog()
+}
+
+// ---------------------------------------------------------------- Automatizace
+
+@Composable
+fun AutomationScreen() = ConfigModulePage("automation") { cfg, running, actions, reload ->
+    val g = LocalGraph.current
+    val gpio = cfg["gpio"].obj
+    val rulesL = rememberLoad("r", enabled = running) { g.api.call("automation", "list_rules").objects() }
+    val swL = rememberLoad("s", enabled = running) { g.api.call("automation", "list_switches").objects() }
+    val rules = if (running) rulesL.data.orEmpty() else cfg["rules"].objects()
+    val sws = if (running) swL.data.orEmpty() else cfg["pin_switches"].objects()
+    val confirm = rememberConfirm()
+    val sem = LocalSemantic.current
+    fun pins(s: String) = csv(s).mapNotNull { it.toIntOrNull() }
+
+    var outs by remember { mutableStateOf(gpio?.get("outputs").strings().joinToString(", ")) }
+    var ins by remember { mutableStateOf(gpio?.get("inputs").strings().joinToString(", ")) }
+    SectionCard("GPIO piny", Icons.Default.Memory) {
+        Field("Výstupy (BCM, čárkou)", outs, { outs = it }, placeholder = "18, 23")
+        Field("Vstupy (BCM)", ins, { ins = it }, placeholder = "22")
+        Note("Nepoužívej GPIO, který má krmítko (výchozí 17).", NoteKind.WARN)
+        Button(onClick = { actions.run("gpio", "Uloženo") { g.api.setConfig("automation", mapOf("gpio.outputs" to pins(outs), "gpio.inputs" to pins(ins))) } }) { Text("Uložit") }
+    }
+    var pin by remember { mutableStateOf("") }
+    var readV by remember { mutableStateOf<String?>(null) }
+    SectionCard("Test GPIO", Icons.Default.Bolt) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Field("Pin", pin, { pin = it.filter(Char::isDigit) }, Modifier.width(96.dp), number = true)
+            readV?.let { Text("= $it", fontWeight = FontWeight.Bold) }
+        }
+        Buttons {
+            fun w(v: Boolean) { val p = pin.toIntOrNull() ?: run { actions.toast("Zadej pin"); return }
+                confirm.ask("Nastavit GPIO $p na ${if (v) "HIGH" else "LOW"}?", "Může sepnout připojené zařízení.", danger = false) {
+                    actions.run("gw", "GPIO $p → ${if (v) "HIGH" else "LOW"}", refresh = false) { g.api.call("automation", "gpio_write", p, v, cls = IDEMP) } } }
+            FilledTonalButton(enabled = running, onClick = { w(true) }) { Text("HIGH") }
+            OutlinedButton(enabled = running, onClick = { w(false) }) { Text("LOW") }
+            OutlinedButton(enabled = running, onClick = { val p = pin.toIntOrNull() ?: run { actions.toast("Zadej pin"); return@OutlinedButton }
+                actions.run("gr", refresh = false, onDone = { readV = it.resultText() }) { g.api.call("automation", "gpio_read", p) } }) { Text("Číst") }
+        }
+        if (!running) Note("Test vyžaduje běžící modul.")
+    }
+
+    var rn by remember { mutableStateOf("") }; var rt by remember { mutableStateOf("") }; var ra by remember { mutableStateOf("") }
+    SectionCard("Pravidla (KDYŽ → PAK)", Icons.Default.Bolt) {
+        if (rules.isEmpty()) Empty("Žádná pravidla")
+        rules.forEach { r ->
+            val id = r["id"].str
+            ListRow(r["name"].str.orEmpty(), "${r["trigger"].str} → ${r["action"].str}" + (r["fire_count"].int?.takeIf { it > 0 }?.let { " · ${it}×" } ?: ""), Icons.Default.Bolt,
+                iconTint = if (r["enabled"].bool == true) sem.ok else sem.muted) {
+                Switch(r["enabled"].bool == true, { en -> actions.run("rt:$id", refresh = false, onDone = { rulesL.reload() }) { g.api.call("automation", "toggle_rule", id, en, cls = IDEMP) } }, enabled = running)
+                SmallIconButton(Icons.Default.Delete, "Smazat", { confirm.ask("Smazat pravidlo?") { actions.run("rd", "Smazáno", onDone = { rulesL.reload(); reload() }) { g.api.call("automation", "remove_rule", id, cls = IDEMP) } } })
+            }
+        }
+        Divider()
+        Note("Spouštěče: time:7:30 · interval:60 · gpio:22:HIGH · event:camera.motion · event:fishfeeder.started · event:fishfeeder.fed\n" +
+            "Akce: gpio:set:18:HIGH · module:fishfeeder:feed_now · module:camera:start · camera:away · camera:home · camera:toggle · camera:clip · camera:clip:60 · event:emit:x · shell:příkaz")
+        Text("Předvolby", style = MaterialTheme.typography.labelLarge)
+        Buttons {
+            AssistChip({ rn = "Klip při krmení"; rt = "event:fishfeeder.started"; ra = "camera:clip:60"; actions.toast("Vyplněno – zkontroluj a klikni Přidat pravidlo") }, { Text("Klip při krmení") }, leadingIcon = { Icon(Icons.Default.Videocam, null) })
+            AssistChip({ rn = "Krmení v 7:00"; rt = "time:7:00"; ra = "module:fishfeeder:feed_now"; actions.toast("Vyplněno – zkontroluj a klikni Přidat pravidlo") }, { Text("Krmení v čas") }, leadingIcon = { Icon(cz.rpicore.app.ui.components.RpIcons.Fish, null) })
+            AssistChip({ rn = "Kamera Pryč v 7:00"; rt = "time:7:00"; ra = "camera:away"; actions.toast("Vyplněno – zkontroluj a klikni Přidat pravidlo") }, { Text("Kamera Pryč v čas") }, leadingIcon = { Icon(Icons.Default.Videocam, null) })
+            AssistChip({ rn = "Kamera Doma v 7:15"; rt = "time:7:15"; ra = "camera:home"; actions.toast("Vyplněno – zkontroluj a klikni Přidat pravidlo") }, { Text("Kamera Doma v čas") }, leadingIcon = { Icon(Icons.Default.Home, null) })
+        }
+        Field("Název", rn, { rn = it }); Field("Spouštěč", rt, { rt = it }, placeholder = "time:7:30", mono = true); Field("Akce", ra, { ra = it }, placeholder = "gpio:set:18:HIGH", mono = true)
+        Button(enabled = running, onClick = { actions.run("ra", "Pravidlo přidáno", onDone = { rulesL.reload(); rn = ""; rt = ""; ra = "" }) { g.api.call("automation", "add_rule", rn, rt.trim(), ra.trim(), cls = UNSAFE_) } }) {
+            Icon(Icons.Default.Add, null); Text("Přidat pravidlo") }
+    }
+
+    var sn by remember { mutableStateOf("") }; var sp by remember { mutableStateOf("") }; var pull by remember { mutableStateOf("up") }; var ht by remember { mutableStateOf("1000") }
+    var s1 by remember { mutableStateOf("") }; var s2 by remember { mutableStateOf("") }; var s3 by remember { mutableStateOf("") }; var sh by remember { mutableStateOf("") }
+    SectionCard("Fyzická tlačítka", Icons.Default.GridView) {
+        if (sws.isEmpty()) Empty("Žádná tlačítka")
+        sws.forEach { s ->
+            val id = s["id"].str
+            ListRow("${s["name"].str} · GPIO ${s["pin"].str}", listOf("1×: " + (s["on_single"].str?.ifBlank { null } ?: "—"), "2×: " + (s["on_double"].str?.ifBlank { null } ?: "—"),
+                "3×: " + (s["on_triple"].str?.ifBlank { null } ?: "—"), "držet: " + (s["on_hold"].str?.ifBlank { null } ?: "—")).joinToString(" · "), Icons.Default.RadioButtonChecked) {
+                Switch(s["enabled"].bool == true, { en -> actions.run("st:$id", refresh = false, onDone = { swL.reload() }) { g.api.call("automation", "toggle_switch", id, en, cls = IDEMP) } }, enabled = running)
+                SmallIconButton(Icons.Default.Delete, "Smazat", { confirm.ask("Smazat tlačítko?") { actions.run("sd", "Smazáno", onDone = { swL.reload(); reload() }) { g.api.call("automation", "remove_switch", id, cls = IDEMP) } } })
+            }
+        }
+        Divider()
+        Field("Název", sn, { sn = it }, placeholder = "Tlačítko u dveří"); Field("GPIO (BCM)", sp, { sp = it.filter(Char::isDigit) }, number = true)
+        Choice("Zapojení", listOf("up" to "Pull-up (tlačítko na GND)", "down" to "Pull-down (na 3,3 V)"), pull) { pull = it }
+        Field("Podržení (ms)", ht, { ht = it.filter(Char::isDigit) }, number = true)
+        Field("1× stisk", s1, { s1 = it }, placeholder = "module:fishfeeder:feed_now", mono = true); Field("2× stisk", s2, { s2 = it }, placeholder = "camera:toggle", mono = true)
+        Field("3× stisk", s3, { s3 = it }, mono = true); Field("Podržení", sh, { sh = it }, placeholder = "shell:…", mono = true)
+        Button(enabled = running, onClick = {
+            val p = sp.toIntOrNull()
+            if (sn.isBlank() || p == null) { actions.toast("Vyplň název a pin"); return@Button }
+            actions.run("sa", "Tlačítko přidáno", onDone = { swL.reload() }) { g.api.call("automation", "add_switch", sn, p, s1, s2, s3, sh, pull, ht.toIntOrNull() ?: 1000, cls = UNSAFE_) }
+        }) { Icon(Icons.Default.Add, null); Text("Přidat tlačítko") }
+    }
+    confirm.Dialog()
+}

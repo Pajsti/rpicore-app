@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">RPIcore</string>
+    <string name="tile_label">RPIcore – přehled</string>
+    <string name="tile_media">RPIcore – média</string>
+    <string name="tile_climate">RPIcore – klima</string>
+    <string name="tile_feeder">RPIcore – krmítko</string>
+    <string name="tile_wled">RPIcore – WLED</string>
+    <string name="comp_climate">RPIcore – klima</string>
+    <string name="comp_feed">RPIcore – krmení</string>
+</resources>

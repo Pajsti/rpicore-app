@@ -1,0 +1,214 @@
+package cz.rpicore.app.core.model
+
+import cz.rpicore.app.core.json.arr
+import cz.rpicore.app.core.json.bool
+import cz.rpicore.app.core.json.double
+import cz.rpicore.app.core.json.get
+import cz.rpicore.app.core.json.int
+import cz.rpicore.app.core.json.long
+import cz.rpicore.app.core.json.obj
+import cz.rpicore.app.core.json.objects
+import cz.rpicore.app.core.json.str
+import cz.rpicore.app.core.json.strings
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+
+/** Oprávnění serveru (`ALL_PERMS` v IPACLManager). */
+object Perm {
+    const val VIEW_STREAM = "view_stream"
+    const val CONSOLE = "console"
+    const val MODULES = "modules"
+    const val CONFIG = "config"
+    const val FILES = "files"
+    const val RECORDING = "recording"
+    const val SNAPSHOT = "snapshot"
+    const val MOTION = "motion"
+    const val CAST = "cast"
+    const val FEEDER = "feeder"
+    val ALL = listOf(VIEW_STREAM, CONSOLE, MODULES, CONFIG, FILES, RECORDING, SNAPSHOT, MOTION, CAST, FEEDER)
+    val LABELS = mapOf(
+        VIEW_STREAM to "Živý obraz", CONSOLE to "Konzole a logy", MODULES to "Ovládání modulů", CONFIG to "Konfigurace",
+        FILES to "Soubory", RECORDING to "Nahrávání", SNAPSHOT to "Snímky", MOTION to "Pohyb / režim kamery",
+        CAST to "Google Cast", FEEDER to "Krmítko",
+    )
+}
+
+enum class ModStatus(val label: String) {
+    RUNNING("běží"), STOPPED("zastaveno"), ERROR("chyba"), DISABLED("vypnuto"), NOT_LOADED("nenačteno"), UNKNOWN("?");
+    companion object {
+        fun of(s: String?) = when (s) {
+            "running" -> RUNNING; "stopped" -> STOPPED; "error" -> ERROR; "disabled" -> DISABLED; else -> UNKNOWN
+        }
+    }
+}
+
+data class ModuleInfo(val name: String, val status: ModStatus, val version: String, val description: String, val autoStart: Boolean, val loaded: Boolean)
+
+data class Stats(
+    val cpuPercent: Double?, val cpuFreqMhz: Double?, val cpuTemp: Double?, val ramPercent: Double?, val ramUsedMb: Double?,
+    val ramTotalMb: Double?, val diskPercent: Double?, val diskFreeGb: Double?, val netSentMb: Double?, val netRecvMb: Double?,
+) {
+    companion object {
+        fun parse(j: JsonElement?) = Stats(
+            j["cpu_percent"].double, j["cpu_freq_mhz"].double, j["cpu_temp"].double, j["ram_percent"].double,
+            j["ram_used_mb"].double, j["ram_total_mb"].double, j["disk_percent"].double, j["disk_free_gb"].double,
+            j["net_sent_mb"].double, j["net_recv_mb"].double,
+        )
+    }
+}
+
+data class Advice(val status: String, val issues: List<String>, val candidates: List<Pair<String, Double?>>, val autoStop: Boolean) {
+    val stressed get() = status == "stressed" || issues.isNotEmpty()
+    companion object {
+        fun parse(j: JsonElement?) = Advice(
+            j["status"].str ?: "ok", j["issues"].strings(),
+            j["candidates"].objects().map { it["module"].str.orEmpty() to it["cost"].double }, j["auto_stop"].bool == true,
+        )
+    }
+}
+
+data class HostInfo(val hostname: String, val time: String, val uptimeS: Long, val ip: String)
+
+data class FeedRecord(val ts: String, val source: String, val result: String, val cycles: Int?) {
+    companion object {
+        fun parse(j: JsonElement?) = j.obj?.let { FeedRecord(it["ts"].str.orEmpty(), it["source"].str.orEmpty(), it["result"].str.orEmpty(), it["cycles"].int) }
+    }
+}
+
+data class FeederState(
+    val feeding: Boolean, val progress: Pair<Int, Int>, val feedStarted: Double?, val relayOn: Boolean,
+    val feedTimes: List<String>, val scheduleEnabled: Boolean, val scheduleMode: String, val cycleDays: List<List<String>>,
+    val cycleStart: String?, val cycleDay: Int?, val todayTimes: List<String>, val nextFeed: String?, val lastFeed: FeedRecord?,
+    val cycles: Int, val pulseOnMs: Int, val gapMs: Int, val pauseMs: Int, val durationS: Double?, val relayPin: Int?, val gpioBackend: String?, val now: String? = null, val relayActiveHigh: Boolean = true,
+) {
+    companion object {
+        fun parse(j: JsonElement?): FeederState? {
+            val o = j.obj ?: return null
+            val p = o["progress"].arr
+            return FeederState(
+                feeding = o["feeding"].bool == true,
+                progress = (p?.get(0).int ?: 0) to (p?.get(1).int ?: 0),
+                feedStarted = o["feed_started"].double,
+                relayOn = o["relay_on"].bool == true,
+                feedTimes = o["feed_times"].strings(),
+                scheduleEnabled = o["schedule_enabled"].bool ?: true,
+                scheduleMode = o["schedule_mode"].str ?: "daily",
+                cycleDays = o["cycle_days"].arr?.map { it.strings() } ?: emptyList(),
+                cycleStart = o["cycle_start"].str,
+                cycleDay = o["cycle_day"].int,
+                todayTimes = o["today_times"].strings(),
+                nextFeed = o["next_feed"].str,
+                lastFeed = FeedRecord.parse(o["last_feed"]),
+                cycles = o["cycles"].int ?: 1,
+                pulseOnMs = o["pulse_on_ms"].int ?: 500,
+                gapMs = o["gap_ms"].int ?: 0,
+                pauseMs = o["pause_ms"].int ?: 0,
+                durationS = o["duration_s"].double,
+                relayPin = o["relay_pin"].int,
+                gpioBackend = o["gpio_backend"].str,
+                now = o["now"].str,
+                relayActiveHigh = o["relay_active_high"].bool != false,
+            )
+        }
+    }
+}
+
+/** `status.media` (+ volitelná pole S-3). Spotify má `cover`, MPD obal nemá (S-2). */
+data class MediaState(
+    val source: String, val state: String, val title: String, val artist: String, val album: String?,
+    val radio: Boolean, val elapsed: Double?, val duration: Double?, val volume: Int?, val pos: Int?, val qlen: Int?,
+    val cover: String?, val client: String?, val file: String?, val repeat: Boolean?, val random: Boolean?,
+    val receivedAtMs: Long, val autoplay: Boolean? = null,
+) {
+    val isSpotify get() = source == "spotify"
+    val playing get() = state == "play"
+    val active get() = state == "play" || state == "pause"
+    val offline get() = state == "offline"
+
+    /** Interpolace pozice mezi polly (jako `seekTick` ve WebUI). */
+    fun elapsedAt(nowMs: Long): Double? {
+        val e = elapsed ?: return null
+        val v = if (playing) e + (nowMs - receivedAtMs) / 1000.0 else e
+        return duration?.takeIf { it > 0 }?.let { v.coerceAtMost(it) } ?: v
+    }
+
+    companion object {
+        fun parse(j: JsonElement?, now: Long): MediaState? {
+            val o = j.obj ?: return null
+            return MediaState(
+                source = o["source"].str ?: "mpd", state = o["state"].str ?: "offline",
+                title = o["title"].str.orEmpty(), artist = o["artist"].str.orEmpty(), album = o["album"].str?.takeIf { it.isNotBlank() },
+                radio = o["radio"].bool == true, elapsed = o["elapsed"].double, duration = o["duration"].double,
+                volume = o["volume"].double?.toInt(), pos = o["pos"].int, qlen = o["qlen"].int, cover = o["cover"].str?.takeIf { it.isNotBlank() },
+                client = o["client"].str, file = o["file"].str, repeat = o["repeat"].bool, random = o["random"].bool, receivedAtMs = now,
+                autoplay = o["autoplay"].bool,
+            )
+        }
+    }
+}
+
+/** Čidlo klimatu BME280 (modul utility, `status.climate`). Trendy = změna za poslední hodinu. */
+data class Climate(
+    val model: String?, val ts: Double?, val temperature: Double?, val humidity: Double?, val pressure: Double?,
+    val pressureSea: Double?, val tempMin: Double?, val tempMax: Double?, val spanH: Double?,
+    val trendT: Double?, val trendH: Double?, val trendP: Double?, val error: String?, val stale: Boolean,
+) {
+    val hasData get() = ts != null && temperature != null
+    companion object {
+        fun parse(j: JsonElement?): Climate? {
+            val o = j.obj ?: return null
+            if (o["enabled"].bool == false) return null
+            val t = o["trend"]
+            return Climate(o["model"].str, o["ts"].double, o["temperature"].double, o["humidity"].double, o["pressure"].double,
+                o["pressure_sea"].double, o["temp_min"].double, o["temp_max"].double, o["span_h"].double,
+                t["temperature"].double, t["humidity"].double, t["pressure"].double, o["error"].str, o["stale"].bool == true)
+        }
+    }
+}
+
+data class Status(
+    val modules: Map<String, ModuleInfo>,
+    val available: List<String>,
+    val stats: Stats,
+    val advice: Advice,
+    val host: HostInfo,
+    val feeder: FeederState?,
+    val media: MediaState?,
+    val climate: Climate?,
+    val perms: Set<String>,
+    val isAdmin: Boolean,
+    val clientIp: String,
+    val fetchedAtMs: Long,
+    val raw: JsonObject,
+) {
+    fun can(perm: String?) = perm == null || perm in perms
+    fun module(name: String): ModuleInfo = modules[name] ?: ModuleInfo(name, ModStatus.NOT_LOADED, "", "", autostart[name] ?: false, false)
+    fun running(name: String) = modules[name]?.status == ModStatus.RUNNING
+    val autostart: Map<String, Boolean> get() = raw["autostart"].obj?.mapValues { it.value.bool == true } ?: emptyMap()
+
+    companion object {
+        fun parse(j: JsonElement, now: Long = System.currentTimeMillis()): Status {
+            val o = j.obj ?: JsonObject(emptyMap())
+            val mods = o["modules"].obj?.mapValues { (name, m) ->
+                ModuleInfo(name, ModStatus.of(m["status"].str), m["version"].str.orEmpty(), m["description"].str.orEmpty(),
+                    m["config"]["auto_start"].bool == true, true)
+            } ?: emptyMap()
+            val h = o["host"]
+            return Status(
+                modules = mods,
+                available = o["available"].strings(),
+                stats = Stats.parse(o["stats"]),
+                advice = Advice.parse(o["advice"]),
+                host = HostInfo(h["hostname"].str.orEmpty(), h["time"].str.orEmpty(), h["uptime_s"].long ?: 0, h["ip"].str.orEmpty()),
+                feeder = FeederState.parse(o["feeder"]),
+                media = MediaState.parse(o["media"], now),
+                climate = Climate.parse(o["climate"]),
+                perms = o["perms"].strings().toSet(),
+                isAdmin = o["is_admin"].bool == true,
+                clientIp = o["client_ip"].str.orEmpty(),
+                fetchedAtMs = now,
+                raw = o,
+            )
+        }
+    }
+}

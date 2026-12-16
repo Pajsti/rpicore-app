@@ -1,0 +1,223 @@
+package cz.rpicore.app.ui
+
+import androidx.compose.material.icons.filled.Lightbulb
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import cz.rpicore.app.AppGraph
+import cz.rpicore.app.core.data.ConnState
+import cz.rpicore.app.core.net.EndpointId
+import cz.rpicore.app.ui.components.Dot
+import cz.rpicore.app.ui.screens.*
+import cz.rpicore.app.ui.theme.LocalSemantic
+
+private val bottom = listOf(Pages.overview, Pages.feeder, Pages.camera, Pages.media)
+
+@Composable
+fun AppRoot(g: AppGraph, pendingRoute: String?, onRouteConsumed: () -> Unit) {
+    val settings by g.settings.flow.collectAsStateWithLifecycle()
+    val snack = remember { SnackbarHostState() }
+    CompositionLocalProvider(LocalGraph provides g, LocalSnackbar provides snack) {
+        if (!settings.onboarded) {
+            OnboardingScreen()
+            return@CompositionLocalProvider
+        }
+        val nav = rememberNavController()
+        LocalNavHolder.nav = { r -> nav.navigate(r) { launchSingleTop = true } }
+        LaunchedEffect(pendingRoute) {
+            pendingRoute?.let { r0 ->
+                // „camera@<ms>“ = otevřít Kameru a na časové ose skočit na záznam z dané chvíle
+                val r = if (r0.startsWith("camera@")) { cz.rpicore.app.ui.screens.CameraFocus.atMs = r0.substringAfter('@').toLongOrNull(); "camera" } else r0
+                runCatching { nav.navigate(r) { launchSingleTop = true } }; onRouteConsumed()
+            }
+        }
+        CompositionLocalProvider(LocalNav provides LocalNavHolder.nav) { Shell(g, nav, snack) }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Shell(g: AppGraph, nav: NavHostController, snack: SnackbarHostState) {
+    val entry by nav.currentBackStackEntryAsState()
+    val route = entry?.destination?.route ?: "overview"
+    val status by g.server.status.collectAsStateWithLifecycle()
+    val topLevel = route in bottom.map { it.route } || route == "more"
+
+    NavigationSuiteScaffold(navigationSuiteItems = {
+        (bottom + PageInfo("more", "Více", Icons.Default.GridView)).filter { Pages.visible(it, status) }.forEach { p ->
+            item(
+                selected = route == p.route || (p.route == "more" && !topLevel),
+                // Bez saveState/restoreState: stránka otevřená „nad“ záložkou (Historie z oznámení, WLED…) se jinak
+                // uložila do zásobníku té záložky a klepnutí na Kameru pak otevíralo Historii.
+                onClick = { nav.navigate(p.route) { popUpTo("overview"); launchSingleTop = true } },
+                icon = { Icon(p.icon, null) },
+                label = { Text(p.title) },
+            )
+        }
+    }) {
+        val scroll = TopAppBarDefaults.enterAlwaysScrollBehavior()
+        // Nová obrazovka začíná nahoře → horní lištu vždy znovu ukázat (jinak zůstane sbalená z minulé).
+        androidx.compose.runtime.LaunchedEffect(route) { scroll.state.heightOffset = 0f; scroll.state.contentOffset = 0f }
+        Scaffold(
+            modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+            topBar = {
+                TopAppBar(
+                    title = { Text(titleFor(route, entry?.arguments?.getString("name")), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    navigationIcon = { if (!topLevel) IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Zpět") } },
+                    actions = {
+                        if (route != "wled" && g.settings.current.wledUrl.isNotBlank())
+                            IconButton(onClick = { nav.navigate("wled") { launchSingleTop = true } }) { Icon(Icons.Default.Lightbulb, "LED pásek (WLED)") }
+                        EndpointChip(g) { nav.navigate("settings/servers") { launchSingleTop = true } }
+                        IconButton(onClick = { g.endpoints.recheckNow(); g.server.refreshSoon() }) { Icon(Icons.Default.Refresh, "Obnovit") }
+                    },
+                    scrollBehavior = scroll,
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background, scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer),
+                )
+            },
+            snackbarHost = { SnackbarHost(snack) },
+            containerColor = MaterialTheme.colorScheme.background,
+        ) { pad ->
+            NavHost(nav, startDestination = "overview", Modifier.padding(pad)) {
+                page("overview") { OverviewScreen() }
+                page("feeder") { FeederScreen() }
+                page("camera") { CameraScreen() }
+                page("media") { MediaScreen() }
+                page("more") { MoreScreen() }
+                page("smarthome") { SmartHomeScreen() }
+                page("automation") { AutomationScreen() }
+                page("googlecast") { CastScreen() }
+                page("network") { NetworkScreen() }
+                composable("wled") { WledScreen() }
+                composable("pihole") { PiholeScreen() } // WebView si scrolluje sám
+                page("storage") { StorageScreen() }
+                page("tunnel") { TunnelScreen() }
+                page("tailscale") { TailscaleScreen() }
+                page("utility") { UtilityScreen() }
+                page("dev") { DevScreen() }
+                composable("logs") { LogsScreen() }
+                composable("terminal") { TerminalScreen() }
+                page("system") { SystemScreen() }
+                page("acl") { AclScreen() }
+                composable("events") { EventsScreen() }
+                page("settings") { SettingsScreen() }
+                page("settings/servers") { ServersScreen() }
+                page("settings/notifications") { NotificationSettingsScreen() }
+                page("settings/appearance") { AppearanceScreen() }
+                page("settings/about") { AboutScreen() }
+                page("module/{name}") { e -> GenericModuleScreen(e.arguments?.getString("name").orEmpty()) }
+            }
+        }
+    }
+}
+
+/** Stránka se scrollováním, okraji a omezenou šířkou (čitelnost na tabletu/DeX). */
+private fun androidx.navigation.NavGraphBuilder.page(route: String, content: @Composable (androidx.navigation.NavBackStackEntry) -> Unit) =
+    composable(route) { e ->
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            Column(
+                Modifier.widthIn(max = 900.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                ConnectionBanner()
+                content(e)
+                Spacer(Modifier.padding(PaddingValues(bottom = 24.dp)))
+            }
+        }
+    }
+
+private fun titleFor(route: String, name: String?): String = when {
+    route == "more" -> "Více"
+    route == "module/{name}" -> Pages.moduleTitle(name.orEmpty())
+    route == "settings/servers" -> "Servery"
+    route == "settings/notifications" -> "Oznámení"
+    route == "settings/appearance" -> "Vzhled a média"
+    route == "settings/about" -> "O aplikaci"
+    else -> Pages.all.firstOrNull { it.route == route }?.title ?: "RPIcore"
+}
+
+/** Čip „Lokální / Tailscale / Offline“ + latence (IMPLEMENTATION_PLAN E4). */
+@Composable
+fun EndpointChip(g: AppGraph, onClick: () -> Unit) {
+    val ep by g.endpoints.state.collectAsStateWithLifecycle()
+    val conn by g.server.conn.collectAsStateWithLifecycle()
+    val sem = LocalSemantic.current
+    val active = ep.active
+    val offline = active == null || conn is ConnState.Offline
+    val label = when {
+        active == null -> if (ep.checking) "Hledám…" else "Offline"
+        else -> active.label + (ep.health(active).latencyMs?.let { " · ${it} ms" } ?: "")
+    }
+    AssistChip(
+        onClick = onClick,
+        label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+        leadingIcon = { Dot(if (offline) sem.err else if (active == EndpointId.LOCAL) sem.ok else sem.info) },
+        colors = AssistChipDefaults.assistChipColors(),
+        modifier = Modifier.padding(end = 4.dp),
+    )
+}
+
+/** Výpadek serveru: srozumitelná hláška a automatické obnovení (jako `waitBack` ve WebUI). */
+@Composable
+fun ConnectionBanner() {
+    val g = LocalGraph.current
+    val conn by g.server.conn.collectAsStateWithLifecycle()
+    val c = conn
+    if (c is ConnState.Offline) {
+        val nav = LocalNav.current
+        cz.rpicore.app.ui.components.Note(
+            if (c.auth) "Přihlášení: ${c.message}" else "Server neodpovídá – ${c.message}. Zkouším znovu…",
+            cz.rpicore.app.ui.components.NoteKind.ERR,
+            action = { androidx.compose.material3.TextButton(onClick = { if (c.auth) nav("settings/servers") else { g.endpoints.recheckNow(); g.server.refreshSoon() } }) {
+                Text(if (c.auth) "Přihlásit" else "Znovu") } },
+        )
+    }
+}
+
+@Composable
+fun RowSpacer() = Spacer(Modifier.width(8.dp))
+
+@Composable
+fun Centered(content: @Composable () -> Unit) = Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { content() }

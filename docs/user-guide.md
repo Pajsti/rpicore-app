@@ -1,0 +1,116 @@
+# Uživatelská příručka – telefon a hodinky
+
+*English: [user-guide.en.md](user-guide.en.md)*
+
+Aplikace ovládá domácí server **RPIcore** na Raspberry Pi. Na hodinkách funguje samostatně i přes
+telefon. Serverová část je popsaná v repozitáři [rpicore-server](https://github.com/Pajsti/rpicore-server/tree/main/docs).
+
+## První spuštění (telefon)
+
+1. Zadej adresu serveru, např. `http://192.168.1.50:8888`, a heslo k panelu.
+2. V **Více › Servery a připojení** můžeš přidat další adresy, třeba Tailscale nebo tunel. Aplikace
+   sama použije tu, která právě odpovídá: doma místní síť, venku Tailscale.
+3. Povol oznámení, když se na ně aplikace zeptá.
+
+## Telefon
+
+### Přehled
+Stav serveru (procesor, teplota, paměť, karta), klima v místnosti, krmítko s tlačítkem
+**Nakrmit teď**, poslední snímek kamery a právě hrající hudba. U Spotify Connect se ukáže obal
+písničky ze Spotify.
+
+### Krmítko
+Krmení teď (s potvrzením), plán krmení (každý den stejně nebo cyklus dnů), časování pulzů relé
+a historie krmení.
+
+### Kamera
+- **Živý obraz**, přepnutí **Doma / Pryč** (Doma = soukromí, kamera neposílá obraz), snímek, uložení
+  klipu, nahrávání.
+- **Obraz**: ostření, expozice, jas, kontrast a frekvence sítě (v Evropě 50 Hz).
+- **Časová osa záznamů**: vyber den. Na ose jsou úseky s pohybem a snímky.
+  - Přiblížení prsty (od celého dne až po 2 minuty), posun tažením, tlačítka **+**, **−** a
+    **celý den**.
+  - Klepnutí na úsek přehraje klip přímo v aplikaci. Dvojklep nebo roztažení prsty přiblíží
+    video až 8×.
+  - Přehraný klip zůstane v telefonu a smaže se hodinu po zavření. Telefon drží nejvíc 400 MB
+    klipů.
+  - Na Wi-Fi se na pozadí stahují sousední klipy, takže další přehrání začne hned.
+- **Log pohybu** ukazuje posledních 5 událostí; **Zobrazit více** načte další.
+
+### Média
+- Přehrávač s obalem, ovládáním a hlasitostí. Hlasitost jde měnit i hardwarovými tlačítky telefonu,
+  z oznámení a ze zamykací obrazovky.
+- Fronta, internetová rádia a knihovna. U písničky z knihovny můžeš nahrát vlastní obal.
+- **Nastavení přehrávání**: výstup zvuku (USB DAC, Bluetooth reproduktor), Spotify Connect a karta
+  **Program pro Spotify Connect**. V ní vybíráš librespot, neoficiální Mix nebo Spotify Soloist,
+  ukládáš Soloist API klíč a stahuješ nebo aktualizuješ Soloist.
+- Když hraje Spotify Connect, ovládej přehrávání v aplikaci Spotify.
+
+### Více
+- **Domácnost / Síť / Nástroje**: automatizace a fyzická tlačítka, Pi-hole, úložiště, tunel,
+  Tailscale, logy, terminál.
+- **Server**:
+  - Restart nebo zastavení RPIcore, restart nebo vypnutí RPi. Každá akce se nejdřív zeptá.
+  - **Ventilátor (rpifan)**.
+  - **Tailscale (mytail)**: Funnel, LAN access, Exit node. Před riskantní změnou se aplikace zeptá.
+  - **USB / DAC**: stav zvukové karty. **Opravit** ji obnoví bez restartu RPi. Když DAC na USB
+    vůbec není, vytáhni konektor a pevně ho zasuň zpět; teprve potom restartuj RPi.
+- **WLED**: webové ovládání LED pásku v aplikaci a rychlý vypínač žárovky v horní liště.
+
+### Oznámení
+Server posílá události okamžitě: krmení, pohyb se snímkem, moduly a zátěž. Klepnutí na oznámení
+o pohybu otevře záznam na časové ose.
+
+- **Tiché hodiny**, **Jen důležité** a **Ztlumené moduly** omezují, co a kdy přijde.
+- Okamžité doručení potřebuje trvalé oznámení *RPIcore hlídá události*; jinak Android službu na
+  pozadí ukončí. Máš dvě možnosti:
+  - Ponechat **Okamžitá upozornění (trvalé oznámení)** zapnutá a oznámení jen skrýt. Tlačítko
+    **Skrýt** otevře systémové nastavení tohoto kanálu. Služba běží dál a upozornění chodí hned.
+    Tuhle možnost doporučuju.
+  - Volbu vypnout. Trvalé oznámení zmizí, ale události chodí jen zhruba každých 15 minut a bez
+    živého průběhu krmení a nahrávání.
+
+### Ovládání hudby z telefonu
+Aplikace ukazuje přehrávač v oznámení a v Live notifications. Když hraje Spotify Connect, přehrávač
+se schová, aby nepřekážel ovládání ze Spotify. Volba **Zobrazovat i při Spotify Connect** ho vrátí.
+
+### Widgety
+Na plochu jdou přidat widgety přehledu, klimatu, krmítka, médií a LED pásku.
+
+## Hodinky (Wear OS)
+
+Vyzkoušeno na Galaxy Watch 6 Classic; potřeba Wear OS 4 nebo novější.
+
+- **Spojení**: přímo přes Wi-Fi nebo LTE hodinek (místní adresa nebo Tailscale), jinak přes telefon.
+  Při prvním spuštění si hodinky převezmou z telefonu adresy, WLED a heslo. Převzetí jde zopakovat
+  v Nastavení.
+- **Přehled**, **Krmítko** (s potvrzením), **Klima**, **WLED**.
+- **Kamera**: náhled, režim Doma / Pryč, snímek, klip, nahrávání a záznamy. Klip se smaže hodinu po
+  zavření; hodinky drží nejvíc 60 MB.
+- **Média**: obal (u Spotify ze Spotify), ovládání, hlasitost otočnou lunetou, knihovna a rádio.
+- **Systém**:
+  - Ventilátor, **USB / DAC**.
+  - Restart nebo zastavení služby, restart nebo vypnutí RPi. Každá akce se nejdřív zeptá.
+- **Síť**: přepínače Tailscale, Wake-on-LAN uložených zařízení a pozastavení Pi-hole (když běží
+  modul sítě).
+- **Log pohybu**: posledních 5 událostí a **Zobrazit více**.
+- **Dlaždice** (klima, krmení, co hraje) a **komplikace** (teplota, příští krmení).
+
+Přes telefon hodinky nemají přístup ke konzoli, heslům, přístupům ani mazání souborů. Na serveru
+používají jen pevně dané příkazy.
+
+## Instalace a aktualizace
+
+Sestavení a instalace přes `adb` jsou popsané v [README](../README.md#install). Na telefonu
+instaluj s `--user 0`, aby se aplikace nedostala do Zabezpečené složky. Hodinky se párují přes
+**Možnosti pro vývojáře › Bezdrátové ladění › Spárovat nové zařízení**.
+
+## Řešení potíží
+
+| Problém | Co udělat |
+|---|---|
+| Aplikace píše, že server neodpovídá | Zkontroluj adresy ve **Více › Servery a připojení**. Venku musí běžet Tailscale na telefonu. |
+| Oznámení chodí pozdě | Zapni **Okamžitá upozornění (trvalé oznámení)**. |
+| Hlasitost v aplikaci nesedí se skutečností | Pohni posuvníkem; server po restartu hlasitost DACu do minuty obnoví sám. |
+| Nehraje zvuk | **Více › Server › USB / DAC**. |
+| Hodinky se nepřipojí | Hodinky musí být na stejné Wi-Fi nebo spárované s telefonem, na kterém je aplikace přihlášená. |

@@ -1,0 +1,258 @@
+package cz.rpicore.app.ui.screens
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cz.rpicore.app.core.json.*
+import cz.rpicore.app.core.model.Perm
+import cz.rpicore.app.ui.*
+import cz.rpicore.app.ui.components.*
+import cz.rpicore.app.ui.theme.LocalSemantic
+import kotlinx.serialization.json.JsonObject
+
+@Composable
+fun CameraScreen() {
+    StatusLease(5_000)
+    val g = LocalGraph.current
+    val s by g.server.status.collectAsStateWithLifecycle()
+    val actions = rememberActions()
+    ModuleHeader("camera", s, actions)
+    val st = s ?: return
+    val running = st.running("camera")
+    val info = rememberLoad(running, pollMs = 5_000, enabled = running && st.can(Perm.VIEW_STREAM)) { g.api.cameraStatus().obj ?: JsonObject(emptyMap()) }
+    val cfgL = rememberLoad("cfg", enabled = st.can(Perm.CONFIG)) { g.api.config("camera").obj ?: JsonObject(emptyMap()) }
+    val i = info.data
+    val cfg = cfgL.data
+    val mode = i?.get("mode").str ?: cfg?.get("mode").str ?: "away"
+    var filesKey by remember { mutableIntStateOf(0) }
+
+    if (!running) SectionCard { Box(Modifier.fillMaxWidth().aspectRatio(16 / 9f), contentAlignment = Alignment.Center) { CamMessage("Kamera není spuštěná") } }
+    else if (st.can(Perm.VIEW_STREAM)) LiveCard(i, cfg, mode, st.can(Perm.MOTION), st.can(Perm.SNAPSHOT), st.can(Perm.RECORDING), actions, info) { filesKey++ }
+
+    if (st.can(Perm.FILES)) RecordingsCard(filesKey, actions)
+    if (cfg != null) { key(cfgL.reloadKey) { MotionCard(cfg, actions); AudioCard(cfg, i, running, mode, actions) } }
+    if (cfg != null && running) ImageCard(actions)
+    if (cfg != null) key(cfgL.reloadKey) { CameraSettings(cfg, actions) }
+}
+
+@Composable
+private fun LiveCard(i: JsonObject?, cfg: JsonObject?, mode: String, canMotion: Boolean, canSnap: Boolean, canRec: Boolean,
+                     actions: Actions, info: Loadable<JsonObject>, onFilesChanged: () -> Unit) {
+    val g = LocalGraph.current
+    val ctx = LocalContext.current
+    var full by remember { mutableStateOf(false) }
+    var listen by remember { mutableStateOf<androidx.media3.exoplayer.ExoPlayer?>(null) }
+    DisposableEffect(Unit) { onDispose { listen?.release() } }
+    val recording = i?.get("is_recording").bool == true
+    val audioOn = i?.get("audio")?.get("enabled").bool == true || cfg?.get("audio")?.get("enabled").bool == true
+
+    SectionCard("Živý obraz", Icons.Default.Videocam, actions = {
+        SingleChoiceSegmentedButtonRow {
+            SegmentedButton(mode == "away", { actions.run("mode", "Kamera: Pryč (aktivní)", onDone = { info.reload() }) { g.api.cameraMode("away") } },
+                SegmentedButtonDefaults.itemShape(0, 2), enabled = canMotion, icon = {}) { Text("Pryč") }
+            SegmentedButton(mode == "home", { actions.run("mode", "Kamera: Doma (neaktivní)", onDone = { info.reload() }) { g.api.cameraMode("home") } },
+                SegmentedButtonDefaults.itemShape(1, 2), enabled = canMotion, icon = {}) { Text("Doma") }
+        }
+    }) {
+        val box = Modifier.fillMaxWidth().aspectRatio(16 / 9f).clip(MaterialTheme.shapes.medium)
+        if (mode == "home") Box(box, contentAlignment = Alignment.Center) { CamMessage("Režim Doma – kamera je neaktivní.") }
+        else MjpegView("/rpicore/videostream/mjpeg", box.clickable { full = true })
+        Buttons {
+            if (mode != "home") OutlinedButton(onClick = { full = true }) { Icon(Icons.Default.Fullscreen, null); Text("Celá obrazovka") }
+            if (audioOn) OutlinedButton(onClick = {
+                if (listen != null) { listen?.release(); listen = null }
+                else listen = buildPlayer(ctx, g, "/rpicore/audio").also { if (it == null) actions.toast("Server není dostupný") }
+            }) { Icon(if (listen != null) Icons.Default.VolumeOff else Icons.Default.VolumeUp, null); Text(if (listen != null) "Ztlumit" else "Poslech") }
+            if (canSnap) OutlinedButton(enabled = !actions.isBusy("snap"), onClick = { actions.run("snap", "Snímek uložen", onDone = { onFilesChanged() }) { g.api.snapshot() } }) {
+                Icon(Icons.Default.PhotoCamera, null); Text("Snímek") }
+            if (canRec) OutlinedButton(enabled = !actions.isBusy("clip"), onClick = { actions.run("clip", "Ukládám klip…") { g.api.saveClip() } }) {
+                Icon(Icons.Default.VideoFile, null); Text("Uložit klip") }
+            if (canRec) Button(enabled = !actions.isBusy("rec"), colors = if (recording) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error) else ButtonDefaults.buttonColors(),
+                onClick = { actions.run("rec", if (recording) "Nahrávání uloženo" else "Nahrávám…", onDone = { info.reload(); onFilesChanged() }) { g.api.record(!recording) } }) {
+                Icon(if (recording) Icons.Default.Stop else Icons.Default.FiberManualRecord, null); Text(if (recording) "Zastavit nahrávání" else "Nahrávat") }
+        }
+        val res = i?.get("resolution").str ?: cfg?.get("resolution").arr?.joinToString("x") { it.str.orEmpty() } ?: "640x480"
+        Text(listOfNotNull(res, "${i?.get("fps").str ?: cfg?.get("fps").str ?: 15} fps", "náhled ${i?.get("preview_fps").str ?: cfg?.get("preview_fps").str ?: 5} fps",
+            i?.get("motion_count").int?.takeIf { it > 0 }?.let { "pohyb ${it}×" }, i?.get("frame_age_s").str?.let { "poslední snímek před $it s" }).joinToString(" · "),
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (full) Dialog({ full = false }, DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().clickable { full = false }) { MjpegView("/rpicore/videostream/mjpeg", Modifier.fillMaxSize()) }
+    }
+}
+
+@Composable
+private fun MotionCard(cfg: JsonObject, actions: Actions) {
+    val g = LocalGraph.current
+    val mot = cfg["motion"].obj
+    val clip = cfg["clips"].obj
+    fun save(k: String, v: Any?) = actions.run("cfg:$k", "Uloženo", refresh = false) { g.api.setConfig("camera", mapOf(k to v)) }
+    var en by remember { mutableStateOf(mot?.get("enabled").bool == true) }
+    var rec by remember { mutableStateOf(mot?.get("record").bool == true) }
+    var sens by remember { mutableFloatStateOf((mot?.get("sensitivity").int ?: 25).toFloat()) }
+    var cd by remember { mutableStateOf((mot?.get("cooldown").int ?: 5).toString()) }
+    var pre by remember { mutableStateOf((clip?.get("pre_seconds").int ?: 15).toString()) }
+    var post by remember { mutableStateOf((clip?.get("post_seconds").int ?: 15).toString()) }
+    SectionCard("Detekce pohybu", Icons.Default.Sensors) {
+        ToggleRow("Detekce pohybu", en, { en = it; save("motion.enabled", it) }, "Při pohybu uloží snímek a pošle událost camera.motion.")
+        ToggleRow("Při pohybu uložit videoklip", rec, { rec = it; save("motion.record", it) }, "Klip začne $pre s před pohybem. Další pohyb klip prodlouží.")
+        Text("Citlivost: ${sens.toInt()} (vyšší = reaguje na menší změny)", style = MaterialTheme.typography.bodyMedium)
+        Slider(sens, { sens = it }, valueRange = 5f..100f, onValueChangeFinished = { save("motion.sensitivity", sens.toInt()) })
+        Field("Prodleva mezi upozorněními (s)", cd, { cd = it.filter(Char::isDigit) }, number = true)
+        Field("Klip – sekund před", pre, { pre = it.filter(Char::isDigit) }, number = true, hint = "0–60, drží se v paměti RPi.")
+        Field("Klip – sekund po", post, { post = it.filter(Char::isDigit) }, number = true, hint = "1–120")
+        OutlinedButton(onClick = {
+            actions.run("cfg:clips", "Uloženo", refresh = false) {
+                g.api.setConfig("camera", mapOf("motion.cooldown" to (cd.toIntOrNull() ?: 5).coerceAtLeast(1),
+                    "clips.pre_seconds" to (pre.toIntOrNull() ?: 15).coerceIn(0, 60), "clips.post_seconds" to (post.toIntOrNull() ?: 15).coerceIn(1, 120)))
+            }
+        }) { Text("Uložit časy") }
+        Note("Klip jde spustit i z automatizace akcí camera:clip (nebo camera:clip:60 = 60 s po), třeba při krmení.")
+    }
+}
+
+@Composable
+private fun AudioCard(cfg: JsonObject, i: JsonObject?, running: Boolean, mode: String, actions: Actions) {
+    val g = LocalGraph.current
+    val aud = cfg["audio"].obj
+    val ast = i?.get("audio").obj
+    var en by remember { mutableStateOf(aud?.get("enabled").bool == true) }
+    var gain by remember { mutableFloatStateOf((aud?.get("gain").int ?: 70).toFloat()) }
+    SectionCard("Zvuk", Icons.Default.Mic) {
+        ToggleRow("Mikrofon kamery", en, { v -> en = v; actions.run("aud", "Uloženo") { g.api.setConfig("camera", mapOf("audio.enabled" to v)) } },
+            "Živý poslech a zvuk v klipech i ručním nahrávání. Vytíží asi 30 % jednoho jádra RPi.")
+        Text("Citlivost mikrofonu: ${gain.toInt()} %", style = MaterialTheme.typography.bodyMedium)
+        Slider(gain, { gain = it }, valueRange = 0f..100f, onValueChangeFinished = { actions.run("gain", "Uloženo", refresh = false) { g.api.setConfig("camera", mapOf("audio.gain" to gain.toInt())) } })
+        if (running) Note(when {
+            ast?.get("running").bool == true -> "Mikrofon běží (${ast["device"].str.orEmpty()})" + (ast["listeners"].int?.takeIf { it > 0 }?.let { " · poslouchá $it" } ?: "")
+            ast?.get("error").str != null -> ast!!["error"].str!!
+            en -> "Mikrofon se spouští…"
+            else -> "Mikrofon je vypnutý."
+        } + if (mode == "home") " V režimu Doma je mikrofon vypnutý." else "")
+    }
+}
+
+/** Obraz kamery: ostření, expozice, jas, kontrast, frekvence sítě – uloží se a hned použijí. */
+@Composable
+private fun ImageCard(actions: Actions) {
+    val g = LocalGraph.current
+    val load = rememberLoad("camctl") { g.api.cameraControls().obj ?: JsonObject(emptyMap()) }
+    val d = load.data ?: return
+    val h = d["controls"].obj ?: JsonObject(emptyMap())
+    val c = d["config"].obj ?: JsonObject(emptyMap())
+    fun range(name: String) = h[name].obj?.let { (it["min"].int ?: 0)..(it["max"].int ?: 0) }
+    fun save(vararg kv: Pair<String, Any?>, reload: Boolean = false) = actions.run("ctl", "Nastaveno", refresh = false, onDone = { if (reload) load.reload() }) {
+        g.api.setConfig("camera", kv.associate { "controls.${it.first}" to it.second })
+        val r = g.api.applyCameraControls().obj
+        val errs = r?.get("errors").obj?.keys.orEmpty()
+        if (errs.isNotEmpty()) throw IllegalStateException("Kamera nepřijala: " + errs.joinToString())
+    }
+    key(load.reloadKey) {
+        var fa by remember { mutableStateOf(c["focus_auto"].bool != false) }
+        var focus by remember { mutableFloatStateOf((c["focus"].int ?: 0).toFloat()) }
+        var ea by remember { mutableStateOf(c["exposure_auto"].bool != false) }
+        val exR = range("exposure_time_absolute")
+        val exMin = (exR?.first ?: 2).coerceAtLeast(1).toFloat(); val exMax = (exR?.last ?: 5000).toFloat()
+        // logaritmicky: 0..1 → exMin..exMax (krátké časy by lineárně nešly nastavit)
+        fun exVal(p: Float) = (exMin * Math.pow((exMax / exMin).toDouble(), p.toDouble())).toInt()
+        fun exPos(v: Int) = (Math.log(v.coerceAtLeast(exMin.toInt()) / exMin.toDouble()) / Math.log((exMax / exMin).toDouble())).toFloat()
+        var exP by remember { mutableFloatStateOf(exPos(c["exposure"].int ?: 156)) }
+        var bri by remember { mutableFloatStateOf((c["brightness"].int ?: 0).toFloat()) }
+        var con by remember { mutableFloatStateOf((c["contrast"].int ?: 128).toFloat()) }
+        var pl by remember { mutableIntStateOf(c["power_line"].int ?: 50) }
+        SectionCard("Obraz", Icons.Default.Tune) {
+            d["error"].str?.let { Note(it, NoteKind.ERR) }
+            if (h.containsKey("focus_automatic_continuous")) ToggleRow("Automatické ostření", fa, { fa = it; save("focus_auto" to it) }, "Vypni a zaostři ručně, když kamera „pumpuje“.")
+            range("focus_absolute")?.let { r ->
+                Text("Ostření: ${focus.toInt()} (nízko = daleko)", style = MaterialTheme.typography.bodyMedium, color = if (fa) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+                Slider(focus, { focus = it }, enabled = !fa, valueRange = r.first.toFloat()..r.last.toFloat(), onValueChangeFinished = { save("focus" to focus.toInt()) })
+            }
+            if (h.containsKey("auto_exposure")) ToggleRow("Automatická expozice", ea, { ea = it; save("exposure_auto" to it) }, "Ruční expozice drží stálý jas; dlouhá ubírá fps.")
+            if (exR != null) {
+                val v = exVal(exP)
+                Text("Expozice: ${if (v < 100) "%.1f".format(v / 10.0) else "${v / 10}"} ms (delší = světlejší)", style = MaterialTheme.typography.bodyMedium,
+                    color = if (ea) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+                Slider(exP, { exP = it }, enabled = !ea, onValueChangeFinished = { save("exposure" to exVal(exP)) })
+            }
+            range("brightness")?.let { r ->
+                Text("Jas: ${bri.toInt()}", style = MaterialTheme.typography.bodyMedium)
+                Slider(bri, { bri = it }, valueRange = r.first.toFloat()..r.last.toFloat(), onValueChangeFinished = { save("brightness" to bri.toInt()) })
+            }
+            range("contrast")?.let { r ->
+                Text("Kontrast: ${con.toInt()}", style = MaterialTheme.typography.bodyMedium)
+                Slider(con, { con = it }, valueRange = r.first.toFloat()..r.last.toFloat(), onValueChangeFinished = { save("contrast" to con.toInt()) })
+            }
+            if (h.containsKey("power_line_frequency")) Choice("Frekvence sítě (proti blikání)", listOf(50 to "50 Hz (Evropa)", 60 to "60 Hz", 0 to "Vypnuto"), pl) { pl = it; save("power_line" to it) }
+            OutlinedButton(onClick = { save("focus_auto" to true, "exposure_auto" to true, "brightness" to 0, "contrast" to 128, "power_line" to 50, reload = true) }) {
+                Icon(Icons.Default.Refresh, null); Text("Výchozí")
+            }
+        }
+    }
+}
+
+@Composable
+private fun rememberSaveableString(init: String) = androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(init) }
+
+@Composable
+private fun CameraSettings(cfg: JsonObject, actions: Actions) {
+    val g = LocalGraph.current
+    var dev by remember { mutableStateOf(cfg["device"].str ?: "0") }
+    var port by remember { mutableStateOf(cfg["stream_port"].str ?: "8080") }
+    var res by remember { mutableStateOf(cfg["resolution"].arr?.joinToString("x") { it.str.orEmpty() } ?: "640x480") }
+    var fps by remember { mutableIntStateOf(cfg["fps"].int ?: 15) }
+    var pfps by remember { mutableIntStateOf(cfg["preview_fps"].int ?: 5) }
+    var seg by remember { mutableStateOf(cfg["segment_minutes"].str ?: "10") }
+    var ret by remember { mutableStateOf(cfg["retention_days"].str ?: "7") }
+    var rdir by remember { mutableStateOf(cfg["record_dir"].str ?: "~/recordings") }
+    var sdir by remember { mutableStateOf(cfg["snapshot_dir"].str ?: "~/snapshots") }
+    var rec by remember { mutableStateOf(cfg["record"].bool != false) }
+    SectionCard("Nastavení kamery", Icons.Default.Tune) {
+        Field("Zařízení (/dev/videoX)", dev, { dev = it.filter(Char::isDigit) }, number = true)
+        Field("Port streamu", port, { port = it.filter(Char::isDigit) }, number = true)
+        Choice("Rozlišení", listOf("640x480" to "640×480 (doporučeno)", "1280x720" to "1280×720 HD", "1920x1080" to "1920×1080 Full HD"), res) { res = it }
+        Text("Na Pi Zero 2 W vyšší rozlišení RPi shazuje.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Choice("FPS záznamu", listOf(10, 15, 20, 25, 30).map { it to "$it" }, fps) { fps = it }
+        Choice("FPS náhledu (méně = nižší zátěž)", listOf(2, 3, 5, 10, 15).map { it to "$it" }, pfps) { pfps = it }
+        Field("Délka segmentu (min)", seg, { seg = it.filter(Char::isDigit) }, number = true)
+        Field("Mazat po (dnech)", ret, { ret = it.filter(Char::isDigit) }, number = true, hint = "0 = nikdy nemazat")
+        Field("Složka nahrávek", rdir, { rdir = it })
+        Field("Složka snímků", sdir, { sdir = it })
+        ToggleRow("Nepřetržité nahrávání", rec, { rec = it }, "Ukládá záznam po segmentech (vyžaduje kameru s MJPEG výstupem).")
+        Button(onClick = {
+            val (w, h) = res.split("x").map { it.toInt() }
+            actions.run("camcfg", "Uloženo – projeví se po restartu modulu") {
+                g.api.setConfig("camera", mapOf("device" to (dev.toIntOrNull() ?: 0), "stream_port" to (port.toIntOrNull() ?: 8080), "resolution" to listOf(w, h),
+                    "fps" to fps, "preview_fps" to pfps, "segment_minutes" to (seg.toIntOrNull() ?: 10), "retention_days" to (ret.toIntOrNull() ?: 7),
+                    "record_dir" to rdir, "snapshot_dir" to sdir, "record" to rec))
+            }
+        }) { Text("Uložit") }
+    }
+}
+
+/** Výběr z možností (náhrada `<select>`). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun <T> Choice(label: String, options: List<Pair<T, String>>, value: T, enabled: Boolean = true, onChange: (T) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    ExposedDropdownMenuBox(open, { if (enabled) open = it }) {
+        OutlinedTextField(options.firstOrNull { it.first == value }?.second ?: value.toString(), {}, readOnly = true, enabled = enabled,
+            label = { Text(label) }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) },
+            modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable))
+        ExposedDropdownMenu(open, { open = false }) {
+            options.forEach { (v, l) -> DropdownMenuItem({ Text(l) }, { onChange(v); open = false }) }
+        }
+    }
+}

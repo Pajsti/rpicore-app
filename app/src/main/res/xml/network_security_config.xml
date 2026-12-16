@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- network_security_config neumí CIDR/wildcard IP, uživatel zadává libovolnou LAN adresu.
+     Cleartext je proto povolen zde a omezen v kódu (CleartextPolicy: jen privátní/Tailscale adresy). ARCHITECTURE §4.4 -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors><certificates src="system" /></trust-anchors>
+    </base-config>
+</network-security-config>

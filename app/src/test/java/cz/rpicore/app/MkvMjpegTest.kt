@@ -1,0 +1,78 @@
+package cz.rpicore.app
+
+import cz.rpicore.app.core.media.MkvMjpegReader
+import cz.rpicore.app.core.model.CamFiles
+import cz.rpicore.app.core.model.CamItem
+import okio.Buffer
+import okio.buffer
+import okio.source
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.time.ZoneId
+
+class MkvMjpegTest {
+    // --- minimální EBML zapisovač pro syntetický soubor
+    private fun id(v: Long): ByteArray { val n = when { v > 0xFFFFFF -> 4; v > 0xFFFF -> 3; v > 0xFF -> 2; else -> 1 }; return ByteArray(n) { ((v shr (8 * (n - 1 - it))) and 0xFF).toByte() } }
+    private fun size(v: Int) = byteArrayOf(0x10, ((v shr 16) and 0xFF).toByte(), ((v shr 8) and 0xFF).toByte(), (v and 0xFF).toByte()) // 4B vint
+    private fun el(i: Long, body: ByteArray) = id(i) + size(body.size) + body
+    private fun uint(i: Long, v: Long) = el(i, byteArrayOf(((v shr 8) and 0xFF).toByte(), (v and 0xFF).toByte()))
+    private fun block(track: Int, rel: Int, data: ByteArray) = el(0xA3, byteArrayOf((0x80 or track).toByte(), (rel shr 8).toByte(), rel.toByte(), 0x80.toByte()) + data)
+    private fun jpeg(tag: Int) = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), tag.toByte(), 0xFF.toByte(), 0xD9.toByte())
+
+    private fun synthetic(): ByteArray {
+        val tracks = el(0x1654AE6B,
+            el(0xAE, uint(0xD7, 1) + el(0x86, "V_MJPEG".toByteArray())) +
+            el(0xAE, uint(0xD7, 2) + el(0x86, "A_MPEG/L3".toByteArray())))
+        val info = el(0x1549A966, uint(0x2AD7B1, 1000) /* 1 µs → škála 1000 ns */)
+        // Škála 1000 ns: timecode 66_000 = 66 ms
+        val c1 = el(0x1F43B675, uint(0xE7, 0) + block(1, 0, jpeg(1)) + block(2, 10, byteArrayOf(1, 2, 3)) + block(1, 66 * 1000 / 1000, jpeg(2)))
+        val c2 = el(0x1F43B675, uint(0xE7, 1000) + block(1, 0, jpeg(3)))
+        val seg = el(0x18538067, info + tracks + c1 + c2)
+        return ByteArrayOutputStream().apply { write(el(0x1A45DFA3, ByteArray(0))); write(seg) }.toByteArray()
+    }
+
+    @Test fun readsOnlyVideoFramesWithTimes() {
+        val r = MkvMjpegReader(Buffer().write(synthetic()))
+        val frames = generateSequence { r.next() }.toList()
+        assertEquals(3, frames.size)
+        assertEquals(listOf(1, 2, 3), frames.map { it.jpeg[2].toInt() })
+        // škála 1000 ns → rel 66 = 0,066 ms → 0; cluster 1000 → 1 ms
+        assertEquals(listOf(0L, 0L, 1L), frames.map { it.timeMs })
+    }
+
+    /** Skutečný klip z kamery (není v repu – soukromé video): RPICORE_TEST_CLIP=/cesta/clip.mkv */
+    @Test fun realClipIfProvided() {
+        val path = System.getenv("RPICORE_TEST_CLIP")
+        assumeTrue(path != null && File(path).exists())
+        val r = MkvMjpegReader(File(path!!).source().buffer())
+        val frames = generateSequence { r.next() }.toList()
+        println("frames=${frames.size} first=${frames.first().timeMs} last=${frames.last().timeMs} duration=${r.durationMs}")
+        assertTrue(frames.size > 50)
+        assertTrue(frames.all { it.jpeg[0] == 0xFF.toByte() && it.jpeg[1] == 0xD8.toByte() })
+        assertTrue(frames.zipWithNext().all { (a, b) -> b.timeMs >= a.timeMs })
+        assertNotNull(r.durationMs)
+    }
+
+    @Test fun camFilesTimeline() {
+        val z = ZoneId.of("Europe/Prague")
+        val start = CamFiles.parseTime("clip_20261129_170520.mkv", z)!!
+        val items = CamFiles.parse(listOf(
+            mapOf("name" to "clip_20261129_170520.mkv", "path" to "/r/clip_20261129_170520.mkv", "size" to 8_800_000, "size_str" to "8.4 MB", "mtime" to (start + 23_000) / 1000.0),
+            mapOf("name" to "snap_20261129_170520.jpg", "path" to "/s/snap.jpg", "mtime" to start / 1000.0),
+            mapOf("name" to "clip_20261129_170600.mkv.tmp", "path" to "/r/x"),
+            mapOf("name" to "random.txt", "path" to "/r/y"),
+        ), z)
+        assertEquals(2, items.size)
+        val clip = items.first { it.kind == CamItem.Kind.CLIP }
+        assertEquals(23_000L, clip.durationMs)
+        assertEquals("2026-11-29", clip.day(z).toString())
+        assertNotNull(CamFiles.snapshotFor(clip, items.filter { !it.isVideo }))
+        assertNull(CamFiles.parseTime("foo.mkv"))
+    }
+}
