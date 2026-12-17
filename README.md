@@ -4,7 +4,9 @@ Native Android phone app and Wear OS watch app for **[RPIcore](https://github.co
 a home server for the Raspberry Pi (fish feeder, camera with motion clips, music and Spotify Connect,
 climate sensor, Pi-hole, Samba, Tailscale, GPIO automation).
 
-> The app's interface is in **Czech**. The guides explain every screen:
+> The phone and watch apps are available in **Czech and English**: choose in the app's settings under
+> **Jazyk / Language** (the default follows the system language). Home-screen widgets, watch tiles and
+> complications are in Czech only. The guides explain every screen:
 > [docs/user-guide.en.md](docs/user-guide.en.md) (English), [docs/user-guide.md](docs/user-guide.md) (česky).
 
 ## What it does
