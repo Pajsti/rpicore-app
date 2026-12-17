@@ -4,7 +4,10 @@ The app controls the **RPIcore** home server on a Raspberry Pi. The watch app wo
 through the phone. The server is documented in the
 [rpicore-server](https://github.com/Pajsti/rpicore-server/tree/main/docs) repository.
 
-The interface is in Czech; Czech labels are shown in **bold** with a translation where it helps.
+The interface is available in Czech and English; the default follows the system language. To change it,
+use **Jazyk / Language** under **Více › Nastavení › Vzhled a média** (More › Settings › Appearance and
+media) on the phone, or in **Nastavení** (Settings) on the watch. Home-screen widgets, watch tiles and complications are in
+Czech only. This guide shows the Czech labels in **bold**, with a translation where it helps.
 
 ## First start (phone)
 
