@@ -28,7 +28,7 @@ import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.Text
+import cz.rpicore.wear.ui.i18n.Text
 import androidx.compose.ui.text.style.TextOverflow
 import cz.rpicore.app.core.json.strings
 import cz.rpicore.app.core.json.get

@@ -14,7 +14,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.SwitchButton
-import androidx.wear.compose.material3.Text
+import cz.rpicore.wear.ui.i18n.Text
 import cz.rpicore.app.core.model.Perm
 import kotlinx.coroutines.delay
 

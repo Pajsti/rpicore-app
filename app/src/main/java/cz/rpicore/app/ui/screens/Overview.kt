@@ -6,6 +6,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import cz.rpicore.app.ui.i18n.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -20,6 +21,9 @@ import cz.rpicore.app.core.model.Status
 import cz.rpicore.app.ui.*
 import cz.rpicore.app.ui.components.*
 import cz.rpicore.app.ui.theme.LocalSemantic
+import cz.rpicore.app.core.json.arr
+import cz.rpicore.app.core.json.long
+import cz.rpicore.app.core.json.double
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -142,14 +146,42 @@ private fun MediaWidget() {
 /** Panel klimatu: teplota, vlhkost, tlak z čidla BME280 na Pi (jako ve WebUI). */
 @Composable
 private fun ClimateWidget(c: cz.rpicore.app.core.model.Climate) {
-    val cs = java.util.Locale.forLanguageTag("cs-CZ")
+    val cs = cz.rpicore.app.core.i18n.I18n.locale
     fun n(v: Double?, d: Int) = v?.let { String.format(cs, "%.${d}f", it) } ?: "—"
     val ageS = c.ts?.let { (System.currentTimeMillis() / 1000.0 - it).toLong().coerceAtLeast(0) }
     val sub = listOfNotNull(c.model, ageS?.let { if (it < 60) "před $it s" else "před ${it / 60} min" },
         if (c.stale || (c.error != null && c.hasData)) "data nejsou aktuální" else null).joinToString(" · ")
-    SectionCard("Klima", Icons.Default.Thermostat, subtitle = sub) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember { ctx.getSharedPreferences("ui", android.content.Context.MODE_PRIVATE) }
+    var graphs by remember { mutableStateOf(prefs.getBoolean("clim_graphs", false)) }
+    var rangeH by remember { mutableIntStateOf(prefs.getInt("clim_range", 24)) }
+    val g = LocalGraph.current
+    val hist = rememberLoad("climhist", pollMs = 300_000, enabled = graphs && c.hasData) {
+        g.api.call("utility", "get_climate_history").arr.orEmpty().mapNotNull { e ->
+            val a = e.arr ?: return@mapNotNull null
+            val ts = a.getOrNull(0).long ?: return@mapNotNull null
+            ClimPoint(ts, (1..3).map { a.getOrNull(it).double })
+        }
+    }
+    SectionCard("Klima", Icons.Default.Thermostat, subtitle = sub, actions = {
+        if (c.hasData) SingleChoiceSegmentedButtonRow {
+            listOf(false to "Hodnoty", true to "Grafy").forEachIndexed { i, (v, l) ->
+                SegmentedButton(graphs == v, { graphs = v; prefs.edit().putBoolean("clim_graphs", v).apply() },
+                    SegmentedButtonDefaults.itemShape(i, 2), icon = {}) { Text(l, style = MaterialTheme.typography.labelMedium) }
+            }
+        }
+    }) {
         if (!c.hasData) {
             if (c.error != null) Note("Čidlo neodpovídá: ${c.error}", NoteKind.ERR) else Text("Čekám na první měření…", style = MaterialTheme.typography.bodySmall)
+            return@SectionCard
+        }
+        if (graphs) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(6, 24).forEach { h -> FilterChip(rangeH == h, { rangeH = h; prefs.edit().putInt("clim_range", h).apply() }, label = { Text("$h h") }) }
+            }
+            val data = hist.data
+            if (data == null) { if (hist.error != null) Note(hist.error!!, NoteKind.ERR) else Text("Načítám historii…", style = MaterialTheme.typography.bodySmall) }
+            else ClimateCharts(data, rangeH)
             return@SectionCard
         }
         val h = c.humidity
@@ -180,7 +212,7 @@ private fun ClimateItem(icon: androidx.compose.ui.graphics.vector.ImageVector, l
             }
             if (trend != null && kotlin.math.abs(trend) >= eps) {
                 val up = trend > 0
-                Text((if (up) "↑ " else "↓ ") + String.format(java.util.Locale.forLanguageTag("cs-CZ"), "%.1f", kotlin.math.abs(trend)) + " za h",
+                Text((if (up) "↑ " else "↓ ") + String.format(cz.rpicore.app.core.i18n.I18n.locale, "%.1f", kotlin.math.abs(trend)) + " za h",
                     style = MaterialTheme.typography.labelSmall, color = if (up) LocalSemantic.current.warn else MaterialTheme.colorScheme.primary)
             }
             if (sub.isNotBlank()) Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)

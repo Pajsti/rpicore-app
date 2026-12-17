@@ -7,6 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.wear.compose.material3.AppScaffold
@@ -38,7 +39,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) pending.value = intent?.getStringExtra(EXTRA_SCREEN)
-        setContent { WatchRoot(pending.value) { pending.value = null } }
+        setContent {
+            val s = WatchApp.graph.settings.flow.collectAsState().value
+            val lang = cz.rpicore.app.core.i18n.I18n.resolve(s.language)
+            cz.rpicore.app.core.i18n.I18n.lang = lang
+            androidx.compose.runtime.key(lang) { WatchRoot(pending.value) { pending.value = null } }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

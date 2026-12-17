@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import cz.rpicore.app.ui.i18n.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -161,6 +162,13 @@ fun AppearanceScreen() {
     val g = LocalGraph.current
     val st by g.settings.flow.collectAsStateWithLifecycle()
     val update = rememberUpdate()
+    SectionCard("Jazyk / Language", Icons.Default.Language) {
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            listOf("system" to "Podle systému", "cs" to "Čeština", "en" to "English").forEachIndexed { i, (v, l) ->
+                SegmentedButton(st.language == v, { update { it.copy(language = v) } }, SegmentedButtonDefaults.itemShape(i, 3)) { Text(l) }
+            }
+        }
+    }
     SectionCard("Motiv", Icons.Default.Palette) {
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
             listOf(ThemeMode.SYSTEM to "Podle systému", ThemeMode.LIGHT to "Světlý", ThemeMode.DARK to "Tmavý").forEachIndexed { i, (m, l) ->

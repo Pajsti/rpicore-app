@@ -21,7 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.Text
+import cz.rpicore.wear.ui.i18n.Text
 import cz.rpicore.app.core.data.ConnState
 import cz.rpicore.app.core.net.EndpointId
 

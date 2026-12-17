@@ -23,8 +23,12 @@ class MainActivity : ComponentActivity() {
         val g = RpicoreApp.graph
         setContent {
             val s by g.settings.flow.collectAsStateWithLifecycle()
-            RpicoreTheme(s.themeMode, s.dynamicColor) {
-                AppRoot(g, pendingRoute) { pendingRoute = null }
+            val lang = cz.rpicore.app.core.i18n.I18n.resolve(s.language)
+            cz.rpicore.app.core.i18n.I18n.lang = lang
+            androidx.compose.runtime.key(lang) {
+                RpicoreTheme(s.themeMode, s.dynamicColor) {
+                    AppRoot(g, pendingRoute) { pendingRoute = null }
+                }
             }
         }
     }

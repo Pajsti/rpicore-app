@@ -25,7 +25,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.Text
+import cz.rpicore.app.ui.i18n.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -63,7 +63,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun OnboardingScreen() {
     val snack = LocalSnackbar.current
-    androidx.compose.material3.Scaffold(snackbarHost = { SnackbarHost(snack) }) { pad ->
+    androidx.compose.material3.Scaffold(snackbarHost = { cz.rpicore.app.ui.i18n.TrSnackbarHost(snack) }) { pad ->
         Box(Modifier.fillMaxSize().padding(pad), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().verticalScroll(rememberScrollState()).safeDrawingPadding().padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)) {

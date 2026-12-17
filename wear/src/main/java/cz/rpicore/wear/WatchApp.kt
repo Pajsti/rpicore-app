@@ -55,6 +55,11 @@ class WatchGraph(val context: Context) {
     private val network = NetworkMonitor(context) { endpoints.onNetworkChanged(it) }
 
     fun start() {
+        cz.rpicore.app.core.i18n.I18n.lang = cz.rpicore.app.core.i18n.I18n.resolve(settings.current.language)
+        scope.launch {
+            settings.flow.map { it.language }.distinctUntilChanged()
+                .collect { cz.rpicore.app.core.i18n.I18n.lang = cz.rpicore.app.core.i18n.I18n.resolve(it) }
+        }
         endpoints.setPhoneRelay(true)
         endpoints.applySettings(settings.current)
         network.start()

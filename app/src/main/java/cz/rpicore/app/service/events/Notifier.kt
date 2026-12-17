@@ -26,19 +26,19 @@ class Notifier(private val ctx: Context, private val graph: AppGraph) {
 
     fun createChannels() {
         val chans = listOf(
-            NotificationChannel(CH_SERVICE, "Připojení k RPIcore", NotificationManager.IMPORTANCE_MIN).apply {
+            NotificationChannel(CH_SERVICE, T("Připojení k RPIcore"), NotificationManager.IMPORTANCE_MIN).apply {
                 description = "Tichá trvalá notifikace služby, která hlídá události"; setShowBadge(false)
             },
-            NotificationChannel(CH_IMPORTANT, "Důležité události", NotificationManager.IMPORTANCE_HIGH).apply {
+            NotificationChannel(CH_IMPORTANT, T("Důležité události"), NotificationManager.IMPORTANCE_HIGH).apply {
                 description = "Pohyb kamery, chyba modulu, chyba krmení, přehřátí"; lockscreenVisibility = Notification.VISIBILITY_PRIVATE
             },
-            NotificationChannel(CH_INFO, "Informace", NotificationManager.IMPORTANCE_DEFAULT).apply {
+            NotificationChannel(CH_INFO, T("Informace"), NotificationManager.IMPORTANCE_DEFAULT).apply {
                 description = "Nakrmeno, klip uložen, disk připojen…"; lockscreenVisibility = Notification.VISIBILITY_PRIVATE
             },
-            NotificationChannel(CH_LIVE, "Probíhající akce", NotificationManager.IMPORTANCE_DEFAULT).apply {
+            NotificationChannel(CH_LIVE, T("Probíhající akce"), NotificationManager.IMPORTANCE_DEFAULT).apply {
                 description = "Krmení a nahrávání v reálném čase (Live Updates)"; setSound(null, null); enableVibration(false)
             },
-            NotificationChannel(CH_SERVER, "Stav serveru", NotificationManager.IMPORTANCE_DEFAULT).apply {
+            NotificationChannel(CH_SERVER, T("Stav serveru"), NotificationManager.IMPORTANCE_DEFAULT).apply {
                 description = "Výpadek a obnovení serveru, nutné přihlášení"
             },
         )
@@ -72,9 +72,9 @@ class Notifier(private val ctx: Context, private val graph: AppGraph) {
         val title = if (count > 1) "${e.title} – ${count}×" else e.title
         val b = Notification.Builder(ctx, channel)
             .setSmallIcon(R.drawable.ic_stat_rpicore)
-            .setContentTitle(title)
-            .setContentText(e.text)
-            .setStyle(if (image != null) Notification.BigPictureStyle().bigPicture(image) else Notification.BigTextStyle().bigText(e.text))
+            .setContentTitle(T(title))
+            .setContentText(T(e.text))
+            .setStyle(if (image != null) Notification.BigPictureStyle().bigPicture(image) else Notification.BigTextStyle().bigText(T(e.text)))
             .setContentIntent(openIntent(e.deepLink ?: routeFor(e)))
             .setAutoCancel(true)
             .setWhen(e.tsMs).setShowWhen(true)
@@ -82,24 +82,24 @@ class Notifier(private val ctx: Context, private val graph: AppGraph) {
             .setOnlyAlertOnce(count > 1)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(Notification.Builder(ctx, channel).setSmallIcon(R.drawable.ic_stat_rpicore)
-                .setContentTitle("RPIcore").setContentText(e.category.title).build())
+                .setContentTitle(T("RPIcore")).setContentText(T(e.category.title)).build())
             .setCategory(if (e.important) Notification.CATEGORY_ALARM else Notification.CATEGORY_STATUS)
         when (e.category) {
             Category.MOTION -> {
-                b.addAction(action("Živě", openIntent("camera")))
-                b.addAction(action("Ztlumit 1 h", broadcast(ACTION_MUTE_MOTION, e.key)))
+                b.addAction(action(T("Živě"), openIntent("camera")))
+                b.addAction(action(T("Ztlumit 1 h"), broadcast(ACTION_MUTE_MOTION, e.key)))
             }
             Category.MODULE_ERROR -> if (e.module != null) {
-                b.addAction(Notification.Action.Builder(null, "Restartovat modul", broadcast(ACTION_RESTART_MODULE, e.module))
+                b.addAction(Notification.Action.Builder(null, T("Restartovat modul"), broadcast(ACTION_RESTART_MODULE, e.module))
                     .setAuthenticationRequired(true).build())
-                b.addAction(action("Logy", openIntent("logs")))
+                b.addAction(action(T("Logy"), openIntent("logs")))
             }
-            Category.SERVER -> b.addAction(action("Otevřít", openIntent("settings/servers")))
+            Category.SERVER -> b.addAction(action(T("Otevřít"), openIntent("settings/servers")))
             else -> Unit
         }
         nm.notify(id, b.build())
         nm.notify(GROUP_ID, Notification.Builder(ctx, channel).setSmallIcon(R.drawable.ic_stat_rpicore)
-            .setGroup(GROUP).setGroupSummary(true).setAutoCancel(true).setContentTitle("RPIcore").build())
+            .setGroup(GROUP).setGroupSummary(true).setAutoCancel(true).setContentTitle(T("RPIcore")).build())
     }
 
     // ---------------------------------------------------------------- Live Updates (NOTIFICATIONS §8)
@@ -110,12 +110,12 @@ class Notifier(private val ctx: Context, private val graph: AppGraph) {
         val total = n.coerceAtLeast(1)
         val b = Notification.Builder(ctx, CH_LIVE)
             .setSmallIcon(R.drawable.ic_stat_feed)
-            .setContentTitle("Krmím rybičky")
-            .setContentText(if (n > 0) "Cyklus ${i.coerceAtLeast(1)} z $n" else "Probíhá…")
+            .setContentTitle(T("Krmím rybičky"))
+            .setContentText(T(if (n > 0) "Cyklus ${i.coerceAtLeast(1)} z $n" else "Probíhá…"))
             .setOngoing(true).setOnlyAlertOnce(true)
             .setContentIntent(openIntent("feeder"))
             .setCategory(Notification.CATEGORY_PROGRESS)
-            .addAction(action("Přerušit", broadcast(ACTION_STOP_FEEDING, "")))
+            .addAction(action(T("Přerušit"), broadcast(ACTION_STOP_FEEDING, "")))
         if (Build.VERSION.SDK_INT >= 36) {
             b.setStyle(Notification.ProgressStyle()
                 .setProgressSegments(List(total) { Notification.ProgressStyle.Segment(1) })
@@ -137,12 +137,12 @@ class Notifier(private val ctx: Context, private val graph: AppGraph) {
         if (!canPost() || !NotificationPolicy.isEnabled(Category.CLIP, graph.settings.current) || !graph.settings.current.notificationsEnabled) return
         val b = Notification.Builder(ctx, CH_LIVE)
             .setSmallIcon(R.drawable.ic_stat_rec)
-            .setContentTitle("Kamera nahrává")
-            .setContentText("Ruční nahrávání běží")
+            .setContentTitle(T("Kamera nahrává"))
+            .setContentText(T("Ruční nahrávání běží"))
             .setUsesChronometer(true).setWhen(sinceMs).setShowWhen(true)
             .setOngoing(true).setOnlyAlertOnce(true)
             .setContentIntent(openIntent("camera"))
-            .addAction(action("Zastavit", broadcast(ACTION_STOP_RECORDING, "")))
+            .addAction(action(T("Zastavit"), broadcast(ACTION_STOP_RECORDING, "")))
         if (promotedSupported) { b.setRequestPromotedOngoing(true); b.setShortCriticalText("REC") }
         nm.notify(ID_RECORDING, b.build())
     }
@@ -152,11 +152,11 @@ class Notifier(private val ctx: Context, private val graph: AppGraph) {
     fun serviceNotification(text: String): Notification =
         Notification.Builder(ctx, CH_SERVICE)
             .setSmallIcon(R.drawable.ic_stat_rpicore)
-            .setContentTitle("RPIcore hlídá události")
-            .setContentText(text)
+            .setContentTitle(T("RPIcore hlídá události"))
+            .setContentText(T(text))
             .setOngoing(true)
             .setContentIntent(openIntent("events"))
-            .addAction(action("Pozastavit", broadcast(ACTION_PAUSE_SERVICE, "")))
+            .addAction(action(T("Pozastavit"), broadcast(ACTION_PAUSE_SERVICE, "")))
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
 
@@ -230,3 +230,5 @@ class NotificationActionReceiver : BroadcastReceiver() {
         }
     }
 }
+
+private fun T(s: CharSequence?): String = cz.rpicore.app.core.i18n.I18n.tr(s?.toString().orEmpty())

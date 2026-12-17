@@ -45,7 +45,7 @@ import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.SuccessConfirmationDialog
-import androidx.wear.compose.material3.Text
+import cz.rpicore.wear.ui.i18n.Text
 import androidx.wear.compose.material3.confirmationDialogCurvedText
 import cz.rpicore.app.core.net.userMessage
 import cz.rpicore.wear.WatchGraph

@@ -38,7 +38,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.Text
+import cz.rpicore.wear.ui.i18n.Text
 import cz.rpicore.app.core.json.double
 import cz.rpicore.app.core.json.long
 import cz.rpicore.app.core.json.obj

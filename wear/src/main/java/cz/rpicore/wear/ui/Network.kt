@@ -13,7 +13,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.material3.SwitchButton
-import androidx.wear.compose.material3.Text
+import cz.rpicore.wear.ui.i18n.Text
 import cz.rpicore.app.core.json.bool
 import cz.rpicore.app.core.json.double
 import cz.rpicore.app.core.json.get

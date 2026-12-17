@@ -29,7 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.Slider
 import androidx.wear.compose.material3.SwitchButton
-import androidx.wear.compose.material3.Text
+import cz.rpicore.wear.ui.i18n.Text
 import cz.rpicore.app.core.json.bool
 import cz.rpicore.app.core.json.get
 import cz.rpicore.app.core.json.int

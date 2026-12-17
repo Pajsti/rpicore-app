@@ -29,6 +29,14 @@ class AppGraph(val context: Context) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val settings = SettingsStore(context, scope)
     val credentials = CredentialStore(context)
+
+    init {
+        cz.rpicore.app.core.i18n.I18n.lang = cz.rpicore.app.core.i18n.I18n.resolve(settings.current.language)
+        scope.launch {
+            settings.flow.map { it.language }.distinctUntilChanged()
+                .collect { cz.rpicore.app.core.i18n.I18n.lang = cz.rpicore.app.core.i18n.I18n.resolve(it) }
+        }
+    }
     private val baseHttp: OkHttpClient = cz.rpicore.app.core.net.Http10.client()
     val endpoints = EndpointManager(scope, HttpProber(baseHttp))
     val client = RpiClient(endpoints, object : Secrets {

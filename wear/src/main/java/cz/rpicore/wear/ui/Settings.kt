@@ -8,6 +8,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Smartphone
@@ -22,7 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.material3.SwitchButton
-import androidx.wear.compose.material3.Text
+import cz.rpicore.wear.ui.i18n.Text
 import androidx.wear.input.RemoteInputIntentHelper
 import cz.rpicore.app.core.data.EndpointMode
 import cz.rpicore.app.core.net.AuthState
@@ -103,6 +104,13 @@ fun SettingsScreen() {
             ActionButton("Heslo", Icons.Default.Key, secondary = st) { ask("pw", "Heslo k RPIcore") }
         }
         item { ActionButton("WLED", Icons.Default.Lightbulb, secondary = set.wledUrl) { ask("wled", "Adresa WLED") } }
+        item {
+            val cur = when (set.language) { "cs" -> "Čeština"; "en" -> "English"; else -> "Podle systému" }
+            ActionButton("Jazyk / Language", Icons.Default.Language, secondary = cur) {
+                val next = when (set.language) { "system" -> "cs"; "cs" -> "en"; else -> "system" }
+                scope.launch { g.settings.update { it.copy(language = next) } }
+            }
+        }
         item { ActionButton("Zkontrolovat spojení", Icons.Default.Refresh) { g.endpoints.recheckNow(); g.server.refreshSoon() } }
         item { ActionButton("Odhlásit", Icons.AutoMirrored.Filled.Logout) { askLogout = true } }
         item { Note("Bez telefonu jdou hodinky přímo přes Wi-Fi/LTE. Doma s telefonem přes Bluetooth používají telefon.") }

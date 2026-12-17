@@ -34,6 +34,8 @@ data class AppSettings(
     /** WLED LED pásek (vlastní web UI, jen v domácí síti). */
     val wledUrl: String = "",
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    /** "system" | "cs" | "en" */
+    val language: String = "system",
     val dynamicColor: Boolean = false,
     // média
     val mediaSessionEnabled: Boolean = true,
@@ -74,6 +76,7 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
         val phTs = stringPreferencesKey("pihole_ts")
         val wled = stringPreferencesKey("wled_url")
         val theme = stringPreferencesKey("theme")
+        val lang = stringPreferencesKey("language")
         val dyn = booleanPreferencesKey("dynamic_color")
         val mediaEn = booleanPreferencesKey("media_session")
         val mediaSp = booleanPreferencesKey("media_session_spotify")
@@ -105,6 +108,7 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
         piholeTailscaleUrl = this[K.phTs] ?: "",
         wledUrl = this[K.wled] ?: "",
         themeMode = enumOr(this[K.theme], ThemeMode.SYSTEM),
+        language = this[K.lang] ?: "system",
         dynamicColor = this[K.dyn] ?: false,
         mediaSessionEnabled = this[K.mediaEn] ?: true,
         mediaSessionSpotify = this[K.mediaSp] ?: false,
@@ -143,6 +147,7 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
             p[K.phTs] = n.piholeTailscaleUrl
             p[K.wled] = n.wledUrl
             p[K.theme] = n.themeMode.name
+            p[K.lang] = n.language
             p[K.dyn] = n.dynamicColor
             p[K.mediaEn] = n.mediaSessionEnabled
             p[K.mediaSp] = n.mediaSessionSpotify

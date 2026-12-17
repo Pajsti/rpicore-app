@@ -27,7 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
+import cz.rpicore.app.ui.i18n.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
@@ -117,7 +117,7 @@ private fun Shell(g: AppGraph, nav: NavHostController, snack: SnackbarHostState)
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background, scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer),
                 )
             },
-            snackbarHost = { SnackbarHost(snack) },
+            snackbarHost = { cz.rpicore.app.ui.i18n.TrSnackbarHost(snack) },
             containerColor = MaterialTheme.colorScheme.background,
         ) { pad ->
             NavHost(nav, startDestination = "overview", Modifier.padding(pad)) {

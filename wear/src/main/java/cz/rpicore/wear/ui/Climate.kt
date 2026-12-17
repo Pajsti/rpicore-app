@@ -7,7 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.Text
+import cz.rpicore.wear.ui.i18n.Text
 
 private fun trend(v: Double?, unit: String, dec: Boolean = true): String? = v?.let {
     val a = if (dec) fmt1(kotlin.math.abs(it)) else fmt0(kotlin.math.abs(it))
