@@ -7,6 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import cz.rpicore.app.ui.i18n.Text
+import cz.rpicore.app.ui.i18n.tr
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -249,7 +250,7 @@ private fun CameraSettings(cfg: JsonObject, actions: Actions) {
 fun <T> Choice(label: String, options: List<Pair<T, String>>, value: T, enabled: Boolean = true, onChange: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
     ExposedDropdownMenuBox(open, { if (enabled) open = it }) {
-        OutlinedTextField(options.firstOrNull { it.first == value }?.second ?: value.toString(), {}, readOnly = true, enabled = enabled,
+        OutlinedTextField(tr(options.firstOrNull { it.first == value }?.second ?: value.toString()), {}, readOnly = true, enabled = enabled,
             label = { Text(label) }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) },
             modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable))
         ExposedDropdownMenu(open, { open = false }) {

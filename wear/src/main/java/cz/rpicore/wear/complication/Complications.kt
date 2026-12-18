@@ -15,7 +15,7 @@ import cz.rpicore.wear.ui.fmt0
 import cz.rpicore.wear.ui.fmt1
 import cz.rpicore.wear.ui.fmtWhen
 
-private fun t(s: String) = PlainComplicationText.Builder(s).build()
+private fun t(s: String) = PlainComplicationText.Builder(cz.rpicore.app.core.i18n.I18n.tr(s)).build()
 
 /** Teplota (a vlhkost) z čidla BME280 na Pi. */
 class ClimateComplicationService : SuspendingComplicationDataSourceService() {

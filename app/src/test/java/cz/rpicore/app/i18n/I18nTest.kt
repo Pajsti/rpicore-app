@@ -23,4 +23,16 @@ class I18nTest {
         // data without known words stays as it is
         assertEquals("trespass coat", I18n.tr("trespass coat"))
     }
+
+    @Test fun englishSentencesAreNotHalfTranslated() {
+        I18n.lang = "en"
+        assertEquals("Motion – at most 1 notification per 60 s (more are merged)", I18n.tr("Pohyb – nejvýš 1 oznámení za 60 s (další se sloučí)"))
+        assertEquals("Less important notifications only go to the history; motion in Away mode and errors still come through.",
+            I18n.tr("Méně důležitá oznámení se jen uloží do historie; pohyb v režimu Pryč a chyby projdou."))
+        assertEquals("Role by IP address; an admin IP needs no password.", I18n.tr("Role podle IP adresy; admin IP nepotřebuje heslo."))
+        assertEquals("Default (the permissions selected below)", I18n.tr("Výchozí (vybraná oprávnění níže)"))
+        assertEquals("3 recordings · 12 snapshots · 2 days", I18n.tr("3 záznamů · 12 snímků · 2 dní"))
+        assertEquals("It shows up in the Spotify app as “Kuchyně”.", I18n.tr("V aplikaci Spotify se objeví jako „Kuchyně“."))
+        assertEquals("last frame 2.5 s ago", I18n.tr("poslední snímek před 2.5 s"))
+    }
 }

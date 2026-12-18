@@ -41,7 +41,7 @@ import androidx.glance.layout.padding
 import androidx.glance.layout.size
 import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
-import androidx.glance.text.Text
+import androidx.glance.text.Text as GlanceText
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import cz.rpicore.app.MainActivity
@@ -131,6 +131,11 @@ private fun Card(onClick: androidx.glance.action.Action, content: @Composable Co
     Column(GlanceModifier.fillMaxSize().background(GlanceTheme.colors.widgetBackground).cornerRadius(20.dp).padding(12.dp)
         .clickable(onClick), verticalAlignment = Alignment.CenterVertically, horizontalAlignment = Alignment.Start, content = content)
 }
+
+/** Glance text in the app language (see [cz.rpicore.app.core.i18n.I18n]). */
+@Composable
+private fun Text(text: String, modifier: GlanceModifier = GlanceModifier, style: TextStyle = TextStyle(), maxLines: Int = Int.MAX_VALUE) =
+    GlanceText(cz.rpicore.app.core.i18n.I18n.tr(text), modifier, style, maxLines)
 
 @Composable
 private fun Title(t: String) = Text(t, style = TextStyle(color = GlanceTheme.colors.primary, fontSize = 13.sp, fontWeight = FontWeight.Medium), maxLines = 1)

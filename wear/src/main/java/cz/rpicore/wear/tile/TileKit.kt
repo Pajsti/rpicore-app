@@ -57,7 +57,7 @@ abstract class RpiTile : TileService() {
     // ---- stavebnice
 
     protected fun text(t: String, size: Float, color: Int = FG, bold: Boolean = false, lines: Int = 1): LayoutElement =
-        LayoutElementBuilders.Text.Builder().setText(t).setMaxLines(lines)
+        LayoutElementBuilders.Text.Builder().setText(cz.rpicore.app.core.i18n.I18n.tr(t)).setMaxLines(lines)
             .setFontStyle(LayoutElementBuilders.FontStyle.Builder().setSize(sp(size)).setColor(argb(color))
                 .apply { if (bold) setWeight(LayoutElementBuilders.FONT_WEIGHT_BOLD) }.build())
             .build()
@@ -83,7 +83,7 @@ abstract class RpiTile : TileService() {
             .setModifiers(ModifiersBuilders.Modifiers.Builder().setClickable(click)
                 .setBackground(ModifiersBuilders.Background.Builder().setColor(argb(bg))
                     .setCorner(ModifiersBuilders.Corner.Builder().setRadius(dp(size / 2)).build()).build())
-                .setSemantics(ModifiersBuilders.Semantics.Builder().setContentDescription(desc).build())
+                .setSemantics(ModifiersBuilders.Semantics.Builder().setContentDescription(cz.rpicore.app.core.i18n.I18n.tr(desc)).build())
                 .build())
         icon?.let {
             b.addContent(LayoutElementBuilders.Image.Builder().setResourceId(it).setWidth(dp(size * 0.5f)).setHeight(dp(size * 0.5f))

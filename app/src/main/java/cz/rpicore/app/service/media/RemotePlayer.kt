@@ -62,7 +62,7 @@ class RemotePlayer(
             if (!m.radio && (m.duration ?: 0.0) > 0) cmds.add(COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
         }
         val md = MediaMetadata.Builder()
-            .setTitle(m.title.ifBlank { if (m.radio) "Rádio" else "Neznámá skladba" })
+            .setTitle(m.title.ifBlank { cz.rpicore.app.core.i18n.I18n.tr(if (m.radio) "Rádio" else "Neznámá skladba") })
             .setArtist(m.artist.ifBlank { null })
             .setAlbumTitle(ui.album)
             .setStation(if (m.radio) m.title else null)

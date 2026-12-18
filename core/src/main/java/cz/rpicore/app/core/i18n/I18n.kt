@@ -32,13 +32,20 @@ object I18n {
             runCatching { k.lowercase() to v.jsonPrimitive.content }.getOrNull()
         }.toMap()
     }
+    /** Keys with `{}` are templates for texts with values in them: "{} záznamů" → "{} recordings". */
+    private val templates: List<Pair<Regex, String>> by lazy {
+        dict.filterKeys { "{}" in it }.map { (k, v) ->
+            Regex("^" + k.split("{}").joinToString("(.+?)") { Regex.escape(it) } + "$",
+                setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)) to v
+        }.sortedByDescending { it.first.pattern.length }
+    }
     private val phraseRe: Regex by lazy {
-        val keys = dict.keys.filter { it.length >= 4 || ' ' in it }.sortedByDescending { it.length }
+        val keys = dict.keys.filter { "{}" !in it && (it.length >= 4 || ' ' in it) }.sortedByDescending { it.length }
         Regex("(?<![\\p{L}\\p{N}])(" + keys.joinToString("|") { Regex.escape(it) } + ")(?![\\p{L}\\p{N}])",
             setOf(RegexOption.IGNORE_CASE))
     }
     private val patterns = listOf(
-        Regex("před (\\d+) (s|min|h|d)\\b", RegexOption.IGNORE_CASE) to "$1 $2 ago",
+        Regex("před (\\d+(?:[.,]\\d+)?) (s|min|h|d)\\b", RegexOption.IGNORE_CASE) to "$1 $2 ago",
         Regex("(?<![\\p{L}])za (\\d+) (s|min|h|d)\\b", RegexOption.IGNORE_CASE) to "in $1 $2",
         Regex("Cyklus (\\d+) z (\\d+)") to "Cycle $1 of $2",
         Regex("(?<![\\p{L}])[dD]en (\\d+) z (\\d+)") to "day $1 of $2",
@@ -57,12 +64,23 @@ object I18n {
         }
     }
 
+    private fun fromTemplate(core: String): String? {
+        for ((re, v) in templates) {
+            val m = re.matchEntire(core) ?: continue
+            val parts = v.split("{}")
+            return buildString {
+                parts.forEachIndexed { i, p -> append(p); m.groupValues.getOrNull(i + 1)?.let { if (i < parts.size - 1) append(tr(it)) } }
+            }
+        }
+        return null
+    }
+
     fun tr(s: String): String {
         if (!isEnglish || s.isBlank() || s.none { it.isLetter() }) return s
         cache[s]?.let { return it }
         val core = s.trim()
         val lead = s.substring(0, s.indexOf(core)); val trail = s.substring(lead.length + core.length)
-        val out = dict[core.lowercase()]?.let { matchCase(core, it) } ?: run {
+        val out = dict[core.lowercase()]?.let { matchCase(core, it) } ?: fromTemplate(core)?.let { matchCase(core, it) } ?: run {
             var o = core
             for ((r, rep) in patterns) o = r.replace(o, rep)
             phraseRe.replace(o) { m -> dict[m.value.lowercase()]?.let { matchCase(m.value, it) } ?: m.value }
