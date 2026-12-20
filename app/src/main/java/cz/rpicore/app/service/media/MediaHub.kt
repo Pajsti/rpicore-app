@@ -89,7 +89,7 @@ class MediaHub(private val ctx: Context, val g: AppGraph) {
                 val serverVol = if (sink == VolumeSink.BT_SPEAKER) btVolume else m?.volume
                 val shown = volume.onServerValue(serverVol)
                 maybeLoadExtra(m)
-                if (m != null && !m.isSpotify && m.active) detectCover()
+                if (m != null && !m.isExternal && m.active) detectCover()
                 _ui.value = MediaUi(media, shown, sink, btAvailable, sink == VolumeSink.PLAYER && (m?.volume ?: 0) < 0,
                     m?.album ?: extra.first, m?.repeat ?: extra.second, m?.random ?: extra.third)
                 manageSession(media, st.mediaSessionEnabled && s?.can(Perm.MODULES) == true &&
@@ -118,7 +118,7 @@ class MediaHub(private val ctx: Context, val g: AppGraph) {
 
     /** Album/repeat/random pro MPD (bez S-3 nejsou ve `status.media`) – jen při změně skladby. */
     private fun maybeLoadExtra(m: MediaState?) {
-        if (m == null || m.isSpotify || !m.active || m.album != null) return
+        if (m == null || m.isExternal || !m.active || m.album != null) return
         val key = "${m.title}|${m.artist}|${m.pos}"
         if (key == extraForFile) return
         extraForFile = key

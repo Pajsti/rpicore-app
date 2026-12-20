@@ -137,7 +137,7 @@ private fun MediaWidget() {
     val m = ui.media
     SectionCard("Média", Icons.Default.MusicNote, actions = { TextButton(onClick = { nav("media") }) { Text("Otevřít") } }) {
         NowPlaying(m, compact = true)
-        if (m?.isSpotify == true) Text("Přehrávání ovládej v aplikaci Spotify.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (m?.isExternal == true) Text(if (m.isBluetooth) "Přehrávání ovládej v telefonu." else "Přehrávání ovládej v aplikaci Spotify.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         else Transport(m?.playing == true, onAction = { a -> scope.launch { runCatching { a() }.onFailure { snack.showSnackbar(it.message ?: "Chyba") } } })
     }
 }
@@ -226,14 +226,14 @@ fun NowPlaying(m: cz.rpicore.app.core.model.MediaState?, compact: Boolean, onSee
     val hasSong = state != "stop" && !m?.title.isNullOrBlank()
     val stateTxt = mapOf("play" to "Přehrává", "pause" to "Pozastaveno", "stop" to "Zastaveno", "offline" to "MPD neodpovídá")[state] ?: state
     Row(verticalAlignment = Alignment.CenterVertically) {
-        val coverFile = m?.file?.takeIf { hasSong && !m.isSpotify && !m.radio }
+        val coverFile = m?.file?.takeIf { hasSong && !m.isExternal && !m.radio }
         val spCover = m?.cover?.takeIf { hasSong && m.isSpotify && it.startsWith("https://i.scdn.co/") }
         if (coverFile != null) CoverArt(coverFile, if (compact) 48.dp else 64.dp,
             Modifier.clip(MaterialTheme.shapes.medium).then(if (onArtClick != null) Modifier.clickable { onArtClick(coverFile) } else Modifier))
         else if (spCover != null) CoverArt(null, if (compact) 48.dp else 64.dp, Modifier.clip(MaterialTheme.shapes.medium), url = spCover)
         else Box(Modifier.size(if (compact) 48.dp else 64.dp).clip(MaterialTheme.shapes.medium).then(Modifier), contentAlignment = Alignment.Center) {
             Surface(color = if (m?.isSpotify == true) LocalSemantic.current.ok.copy(alpha = .2f) else MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.fillMaxSize()) {}
-            Icon(if (m?.radio == true) Icons.Default.Radio else Icons.Default.MusicNote, null, tint = MaterialTheme.colorScheme.primary)
+            Icon(if (m?.isBluetooth == true) Icons.Default.Bluetooth else if (m?.radio == true) Icons.Default.Radio else Icons.Default.MusicNote, null, tint = MaterialTheme.colorScheme.primary)
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -241,6 +241,7 @@ fun NowPlaying(m: cz.rpicore.app.core.model.MediaState?, compact: Boolean, onSee
                 fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(buildString {
                 if (m?.isSpotify == true) append("Spotify Connect" + (m.client?.let { " ($it)" } ?: "") + " · ")
+                if (m?.isBluetooth == true) append("Bluetooth" + (m.client?.let { " ($it)" } ?: "") + " · ")
                 append(stateTxt)
                 if (hasSong && m!!.artist.isNotBlank()) append(" · " + m.artist)
                 if (hasSong && m!!.radio) append(" · rádio")

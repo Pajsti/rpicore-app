@@ -191,7 +191,7 @@ class MediaWidget : GlanceAppWidget() {
         val s = WidgetData.status()
         val m = s?.media
         // Obal alba (RPIcore) – malý, ať se vejde do limitu RemoteViews.
-        val cover = m?.file?.takeIf { !m.radio && !m.isSpotify }?.let { f ->
+        val cover = m?.file?.takeIf { !m.radio && !m.isExternal }?.let { f ->
             runCatching { RpicoreApp.graph.client.bytes("/api/media/cover?file=" + java.net.URLEncoder.encode(f, "UTF-8")) }.getOrNull()
                 ?.let { b ->
                     val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }

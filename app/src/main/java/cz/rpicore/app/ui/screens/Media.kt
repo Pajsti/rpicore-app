@@ -79,6 +79,7 @@ fun MediaScreen() {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 key(cfgL.reloadKey) {
                     AudioOutCard(cfg, running, actions)
+                    if (running) BtReceiverCard(actions)
                     SpotifyCard(cfg, actions)
                     if (running) SpotifyEngineCard(actions)
                     MpdCard(cfg, running, actions)
@@ -118,9 +119,9 @@ private fun PlayerCard(running: Boolean, cfg: JsonObject?, actions: Actions) {
     SectionCard {
         val pickCover = rememberCoverPicker(actions)
         val confirm = rememberConfirm()
-        NowPlaying(m, compact = false, onSeek = if (m != null && !m.isSpotify && !m.radio) ({ v -> run { g.media.seek(v) } }) else null,
+        NowPlaying(m, compact = false, onSeek = if (m != null && !m.isExternal && !m.radio) ({ v -> run { g.media.seek(v) } }) else null,
             onArtClick = if (running) pickCover else null)
-        val coverFile = m?.file?.takeIf { running && m.active && !m.isSpotify && !m.radio }
+        val coverFile = m?.file?.takeIf { running && m.active && !m.isExternal && !m.radio }
         if (coverFile != null) Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Obal:", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             TextButton({ pickCover(coverFile) }) { Text("Nahrát vlastní") }
@@ -128,7 +129,7 @@ private fun PlayerCard(running: Boolean, cfg: JsonObject?, actions: Actions) {
                 actions.run("coverrm", refresh = false, onDone = { Covers.invalidate(coverFile) }) { g.api.media("remove_cover", coverFile, cls = IDEM) } } }) { Text("Odebrat") }
         }
         confirm.Dialog()
-        if (m?.isSpotify == true) Text("Přehrávání ovládej v aplikaci Spotify.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (m?.isExternal == true) Text(if (m.isBluetooth) "Přehrávání ovládej v telefonu." else "Přehrávání ovládej v aplikaci Spotify.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         else if (running) Transport(m?.playing == true, run)
         if (running) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -373,6 +374,63 @@ private fun AudioOutCard(cfg: JsonObject, running: Boolean, actions: Actions) {
         }) { Text("Uložit výstup") }
     }
     output?.let { OutputDialog("Párování", it, { output = null }) }
+}
+
+/** Telefon hraje do RPIcore jako do Bluetooth reproduktoru (server: media.bt_receiver_*). */
+@Composable
+private fun BtReceiverCard(actions: Actions) {
+    val g = LocalGraph.current
+    var pairing by remember { mutableStateOf(false) }
+    val st = rememberLoad("btrx", pollMs = if (pairing) 3_000 else 15_000) { g.api.media("bt_receiver_status", true).obj }
+    val sem = LocalSemantic.current
+    val confirm = rememberConfirm()
+    SectionCard("Bluetooth přijímač", Icons.Default.Bluetooth) {
+        val d = st.data
+        if (d == null) { Text(st.error ?: "Načítám…", style = MaterialTheme.typography.bodySmall); return@SectionCard }
+        val enabled = d["enabled"].bool == true
+        val speaker = d["speaker_connected"].bool == true
+        val isPairing = d["pairing"].bool == true
+        LaunchedEffect(isPairing) { pairing = isPairing }     // poll faster while the Pi is visible
+        var name by remember(d["name"].str) { mutableStateOf(d["name"].str ?: "RPIcore") }
+        val reload: suspend (Any?) -> Unit = { st.reload() }
+        ToggleRow("Telefon → RPIcore přes Bluetooth", enabled, { on ->
+            actions.run("btrx-en", if (on) "Zapnuto" else "Vypnuto", onDone = reload) { g.api.media("bt_receiver_set", on, name, cls = IDEM) }
+        }, "Telefon se k RPIcore připojí jako k reproduktoru „$name“. Hraje do USB DACu.")
+        Badge(when {
+            speaker -> "vypnuto – je připojený reproduktor"
+            !enabled -> "vypnuto"
+            isPairing -> "viditelný ještě ${d["pairing_left"].int ?: 0} s"
+            else -> "zapnuto"
+        }, if (enabled && !speaker) sem.ok else sem.muted)
+        d["streaming"].obj?.let { s ->
+            Note("Hraje z telefonu ${s["name"].str.orEmpty()}" + (s["title"].str?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""))
+        }
+        Note("Když se RPIcore připojí ke svému Bluetooth reproduktoru, přijímač se vypne a telefony odpojí. Pi Zero má jedno rádio pro Wi-Fi i Bluetooth, obojí najednou by sekalo.")
+        Field("Název pro telefony", name, { name = it })
+        Buttons {
+            OutlinedButton(onClick = { actions.run("btrx-name", "Uloženo", onDone = reload) { g.api.media("bt_receiver_set", enabled, name.trim(), cls = IDEM) } }) { Text("Uložit") }
+            if (enabled && !speaker) {
+                if (isPairing) OutlinedButton(onClick = { actions.run("btrx-pair", onDone = reload) { g.api.media("bt_receiver_stop_pairing", cls = IDEM) } }) { Text("Skrýt") }
+                else Button(onClick = { actions.run("btrx-pair", "Teď v Bluetooth nastavení telefonu vyber „$name“ a potvrď párování", onDone = reload) {
+                    g.api.media("bt_receiver_pair", cls = IDEM) } }) { Text("Spárovat nový telefon") }
+            }
+        }
+        d["phones"].arr?.mapNotNull { it.obj }?.forEach { p ->
+            val mac = p["mac"].str ?: return@forEach
+            val pn = p["name"].str ?: mac
+            ListRow(pn, mac + when {
+                p["streaming"].bool == true -> " · hraje"
+                p["connected"].bool == true -> " · připojený"
+                p["blocked"].bool == true -> " · čeká na odpojení repráku"
+                else -> ""
+            }, Icons.Default.Bluetooth) {
+                if (p["connected"].bool == true) TextButton({ actions.run("btrx-dc", "Odpojeno", onDone = reload) { g.api.media("bt_receiver_disconnect", mac, cls = IDEM) } }) { Text("Odpojit") }
+                TextButton({ confirm.ask("Zapomenout telefon $pn?", "Pro další připojení ho bude potřeba znovu spárovat.") {
+                    actions.run("btrx-rm", "Zapomenuto", onDone = reload) { g.api.media("bt_receiver_forget", mac, cls = UNSAFE) } } }) { Text("Zapomenout") }
+            }
+        }
+        confirm.Dialog()
+    }
 }
 
 @Composable

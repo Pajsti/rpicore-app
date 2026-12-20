@@ -104,7 +104,7 @@ fun MediaScreen(go: (String) -> Unit) {
     val actions = rememberActions()
     val scope = rememberCoroutineScope()
     var cover by remember { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(m?.file, m?.cover) { cover = CoverCache.load(g, m?.file?.takeIf { !m.radio && !m.isSpotify }, m?.cover) }
+    LaunchedEffect(m?.file, m?.cover) { cover = CoverCache.load(g, m?.file?.takeIf { !m.radio && !m.isExternal }, m?.cover) }
 
     // Hlasitost otočnou lunetou: lokálně hned, na server jen poslední hodnota po krátké pauze.
     var vol by remember { mutableStateOf<Int?>(null) }
@@ -149,7 +149,7 @@ fun MediaScreen(go: (String) -> Unit) {
                 else -> {
                     Text(m.title.ifBlank { if (m.active) "Bez názvu" else "Nic nehraje" }, style = MaterialTheme.typography.titleMedium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 34.dp))
-                    Text(listOfNotNull(m.artist.ifBlank { null }, if (m.radio) "rádio" else null, if (m.isSpotify) "Spotify" else null).joinToString(" · "),
+                    Text(listOfNotNull(m.artist.ifBlank { null }, if (m.radio) "rádio" else null, if (m.isSpotify) "Spotify" else null, if (m.isBluetooth) "Bluetooth" else null).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 40.dp))
                 }

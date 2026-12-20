@@ -52,7 +52,7 @@ class RemotePlayer(
                 .setDeviceInfo(device).setDeviceVolume(vol)
                 .build()
         }
-        val spotify = m.isSpotify
+        val spotify = m.isExternal     // Spotify Connect / telefon přes Bluetooth
         val cmds = volCmds.addAll(COMMAND_GET_CURRENT_MEDIA_ITEM, COMMAND_GET_METADATA, COMMAND_GET_TIMELINE)
         if (!spotify) {
             // Spotify Connect rpicore neovládá → jen zobrazení (ARCHITECTURE §7.2).

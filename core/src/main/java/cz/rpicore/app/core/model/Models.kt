@@ -121,6 +121,10 @@ data class MediaState(
     val receivedAtMs: Long, val autoplay: Boolean? = null,
 ) {
     val isSpotify get() = source == "spotify"
+    /** Telefon hraje do RPIcore přes Bluetooth (přijímač) – ovládá se v telefonu. */
+    val isBluetooth get() = source == "bluetooth"
+    /** Přehrávání, které RPIcore neovládá (Spotify Connect, telefon přes Bluetooth). */
+    val isExternal get() = isSpotify || isBluetooth
     val playing get() = state == "play"
     val active get() = state == "play" || state == "pause"
     val offline get() = state == "offline"
