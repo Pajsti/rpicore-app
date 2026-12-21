@@ -157,20 +157,20 @@ fun MediaScreen(go: (String) -> Unit) {
             Spacer(Modifier.height(8.dp))
             // Pevné stejně široké sloty → tlačítka jsou přesně na středu kulatého displeje.
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                Slot(52.dp) { IconButton(modifier = Modifier.size(44.dp), onClick = { actions.run("prev", onDone = { g.server.refreshSoon() }) { g.api.prev() } }) { Icon(Icons.Default.SkipPrevious, "Předchozí") } }
+                Slot(52.dp) { IconButton(modifier = Modifier.size(44.dp), onClick = { actions.run("prev", onDone = { g.server.refreshSoon() }) { g.api.prevFor(m) } }) { Icon(Icons.Default.SkipPrevious, "Předchozí") } }
                 Slot(64.dp) {
                     FilledIconButton(onClick = {
-                        actions.run("pp", onDone = { delay(300); g.server.refreshSoon() }) { if (m?.active == true) g.api.pauseToggle() else g.api.play() }
+                        actions.run("pp", onDone = { delay(300); g.server.refreshSoon() }) { g.api.playPauseFor(m) }
                     }, modifier = Modifier.size(56.dp)) {
                         Icon(if (m?.playing == true) Icons.Default.Pause else Icons.Default.PlayArrow, if (m?.playing == true) "Pauza" else "Přehrát")
                     }
                 }
-                Slot(52.dp) { IconButton(modifier = Modifier.size(44.dp), onClick = { actions.run("next", onDone = { g.server.refreshSoon() }) { g.api.next() } }) { Icon(Icons.Default.SkipNext, "Další") } }
+                Slot(52.dp) { IconButton(modifier = Modifier.size(44.dp), onClick = { actions.run("next", onDone = { g.server.refreshSoon() }) { g.api.nextFor(m) } }) { Icon(Icons.Default.SkipNext, "Další") } }
             }
             Spacer(Modifier.height(4.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                 Slot(52.dp) { FilledTonalIconButton(onClick = { go("library") }, modifier = Modifier.size(44.dp)) { Icon(Icons.AutoMirrored.Filled.QueueMusic, "Knihovna") } }
-                Slot(52.dp) { FilledTonalIconButton(modifier = Modifier.size(44.dp), onClick = { actions.run("stop", onDone = { g.server.refreshSoon() }) { g.api.stopPlayback() } }) { Icon(Icons.Default.Stop, "Zastavit") } }
+                Slot(52.dp) { FilledTonalIconButton(modifier = Modifier.size(44.dp), onClick = { actions.run("stop", onDone = { g.server.refreshSoon() }) { g.api.stopFor(m) } }) { Icon(Icons.Default.Stop, "Zastavit") } }
                 Slot(52.dp) { FilledTonalIconButton(onClick = { go("radio") }, modifier = Modifier.size(44.dp)) { Icon(Icons.Default.Radio, "Rádio") } }
             }
             if (shown != null) Text("Hlasitost $shown %", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

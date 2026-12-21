@@ -52,14 +52,15 @@ class RemotePlayer(
                 .setDeviceInfo(device).setDeviceVolume(vol)
                 .build()
         }
-        val spotify = m.isExternal     // Spotify Connect / telefon přes Bluetooth
+        val external = !m.controllable   // librespot / telefon přes Bluetooth → jen zobrazení (ARCHITECTURE §7.2)
+        val sp = m.spotifyControl        // Spotify Soloist → ovládá se přes media.spotify_control
         val cmds = volCmds.addAll(COMMAND_GET_CURRENT_MEDIA_ITEM, COMMAND_GET_METADATA, COMMAND_GET_TIMELINE)
-        if (!spotify) {
-            // Spotify Connect rpicore neovládá → jen zobrazení (ARCHITECTURE §7.2).
-            cmds.addAll(COMMAND_PLAY_PAUSE, COMMAND_STOP, COMMAND_SEEK_TO_NEXT, COMMAND_SEEK_TO_PREVIOUS,
+        if (!external) {
+            cmds.addAll(COMMAND_PLAY_PAUSE, COMMAND_SEEK_TO_NEXT, COMMAND_SEEK_TO_PREVIOUS,
                 COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM, COMMAND_SEEK_TO_MEDIA_ITEM,
                 COMMAND_SET_SHUFFLE_MODE, COMMAND_SET_REPEAT_MODE)
-            if (!m.radio && (m.duration ?: 0.0) > 0) cmds.add(COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+            if (!sp) cmds.add(COMMAND_STOP)
+            if (m.seekable) cmds.add(COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
         }
         val md = MediaMetadata.Builder()
             .setTitle(m.title.ifBlank { cz.rpicore.app.core.i18n.I18n.tr(if (m.radio) "Rádio" else "Neznámá skladba") })
@@ -72,12 +73,13 @@ class RemotePlayer(
             .build()
         val durUs = m.duration?.takeIf { it > 0 && !m.radio }?.let { (it * 1_000_000).toLong() } ?: C_TIME_UNSET
         val current = MediaItemData.Builder("cur:${m.source}:${m.pos}:${m.title}:${m.artist}")
-            .setMediaMetadata(md).setDurationUs(durUs).setIsSeekable(durUs != C_TIME_UNSET && !spotify)
+            .setMediaMetadata(md).setDurationUs(durUs).setIsSeekable(durUs != C_TIME_UNSET && m.seekable)
             .setIsDynamic(m.radio).build()
 
         // Fronta MPD jako playlist → systém ví, zda existuje další/předchozí, a „Další“ = queue_play(pos+1).
-        val qlen = if (spotify) 1 else (m.qlen ?: 1).coerceIn(1, 500)
-        val pos = if (spotify) 0 else (m.pos ?: 0).coerceIn(0, qlen - 1)
+        // Spotify: [předchozí, aktuální, další] – frontu zná jen Spotify, takže další/předchozí jsou vždy k dispozici.
+        val qlen = if (sp) 3 else if (external) 1 else (m.qlen ?: 1).coerceIn(1, 500)
+        val pos = curIndex(m, qlen)
         val playlist = List(qlen) { i -> if (i == pos) current else MediaItemData.Builder("q$i").build() }
 
         val posMs = ((m.elapsedAt(System.currentTimeMillis()) ?: 0.0) * 1000).toLong()
@@ -89,7 +91,7 @@ class RemotePlayer(
             .setCurrentMediaItemIndex(pos)
             .setContentPositionMs(if (m.playing) PositionSupplier.getExtrapolating(posMs, 1f) else PositionSupplier.getConstant(posMs))
             .setShuffleModeEnabled(ui.random == true)
-            .setRepeatMode(if (ui.repeat == true) REPEAT_MODE_ALL else REPEAT_MODE_OFF)
+            .setRepeatMode(if (sp && m.repeatMode == "track") REPEAT_MODE_ONE else if (ui.repeat == true) REPEAT_MODE_ALL else REPEAT_MODE_OFF)
             .setDeviceInfo(device)
             .setDeviceVolume(vol)
             .build()
@@ -109,20 +111,29 @@ class RemotePlayer(
     override fun handleSetPlayWhenReady(playWhenReady: Boolean) = run { if (playWhenReady) hub.play() else hub.pause() }
     override fun handleStop() = run { hub.stop() }
 
+    private fun curIndex(m: cz.rpicore.app.core.model.MediaState, qlen: Int) =
+        if (m.spotifyControl) 1 else if (!m.controllable) 0 else (m.pos ?: 0).coerceIn(0, qlen - 1)
+
     override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
-        val cur = hub.ui.value.media?.pos ?: 0
+        val m = hub.ui.value.media
+        val cur = if (m?.spotifyControl == true) 1 else m?.pos ?: 0
         return run {
             when {
                 mediaItemIndex == cur || mediaItemIndex == C_INDEX_UNSET -> hub.seek(positionMs.coerceAtLeast(0) / 1000.0)
                 seekCommand == COMMAND_SEEK_TO_NEXT || seekCommand == COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> hub.next()
                 (seekCommand == COMMAND_SEEK_TO_PREVIOUS || seekCommand == COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM) && mediaItemIndex == cur - 1 -> hub.prev()
+                m?.spotifyControl == true -> if (mediaItemIndex > cur) hub.next() else hub.prev()
                 else -> hub.g.api.media("queue_play", mediaItemIndex, cls = RequestClass.IDEMPOTENT_WRITE).also { hub.g.server.refreshSoon() }
             }
         }
     }
 
     override fun handleSetShuffleModeEnabled(shuffleModeEnabled: Boolean) = run { hub.setRandom(shuffleModeEnabled) }
-    override fun handleSetRepeatMode(repeatMode: Int) = run { hub.setRepeat(repeatMode != REPEAT_MODE_OFF) }
+    override fun handleSetRepeatMode(repeatMode: Int) = run {
+        if (hub.ui.value.media?.spotifyControl == true)
+            hub.setSpotifyRepeat(when (repeatMode) { REPEAT_MODE_ONE -> "track"; REPEAT_MODE_ALL -> "context"; else -> "off" })
+        else hub.setRepeat(repeatMode != REPEAT_MODE_OFF)
+    }
 
     // ---- hardwarová tlačítka hlasitosti (VolumeController: okamžitě lokálně, debounce + coalescing na server)
     private fun currentPercent() = hub.volume.volume.value ?: hub.ui.value.volume ?: 0

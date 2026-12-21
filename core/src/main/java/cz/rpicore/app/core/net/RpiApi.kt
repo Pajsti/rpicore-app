@@ -87,6 +87,21 @@ class RpiApi(val c: RpiClient) {
     suspend fun btGetVolume() = media("bt_get_volume", timeoutMs = 15_000)
     suspend fun setRandom(on: Boolean) = media("set_random", on, cls = IDEM)
     suspend fun setRepeat(on: Boolean) = media("set_repeat", on, cls = IDEM)
+    /** Spotify Soloist (server `media.spotify_control`): play|pause|toggle|next|prev|seek|shuffle|repeat|volume. */
+    suspend fun spotify(action: String, value: Any? = null) =
+        media("spotify_control", action, value, cls = if (action in setOf("toggle", "next", "prev")) TOGGLE else IDEM)
+    suspend fun spotifyQueue(limit: Int = 20) = media("spotify_queue", limit)
+
+    // Tlačítka, která ovládají to, co právě hraje: Spotify přes Soloist, jinak MPD.
+    suspend fun playPauseFor(m: cz.rpicore.app.core.model.MediaState?) = when {
+        m?.spotifyControl == true -> spotify(if (m.playing) "pause" else "play")
+        m?.active == true -> pauseToggle()
+        else -> play()
+    }
+    suspend fun nextFor(m: cz.rpicore.app.core.model.MediaState?) = if (m?.spotifyControl == true) spotify("next") else next()
+    suspend fun prevFor(m: cz.rpicore.app.core.model.MediaState?) = if (m?.spotifyControl == true) spotify("prev") else prev()
+    /** Soloist nemá stop → pauza. */
+    suspend fun stopFor(m: cz.rpicore.app.core.model.MediaState?) = if (m?.spotifyControl == true) spotify("pause") else stopPlayback()
     suspend fun currentSong() = media("current_song")
     suspend fun playbackStatus() = media("playback_status")
 

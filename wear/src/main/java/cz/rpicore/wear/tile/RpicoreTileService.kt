@@ -34,9 +34,9 @@ class MediaTileService : RpiTile() {
         val g = WatchApp.graph
         val m = g.server.status.value?.media
         when (id) {
-            "pp" -> if (m?.active == true) g.api.pauseToggle() else g.api.play()
-            "prev" -> g.api.prev()
-            "next" -> g.api.next()
+            "pp" -> g.api.playPauseFor(m)
+            "prev" -> g.api.prevFor(m)
+            "next" -> g.api.nextFor(m)
             "vol+", "vol-" -> {
                 val v = (Glance.status(g)?.media?.volume ?: return).takeIf { it >= 0 } ?: return
                 g.api.setVolume(v + if (id == "vol+") 5 else -5)

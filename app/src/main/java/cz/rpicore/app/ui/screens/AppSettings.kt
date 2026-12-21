@@ -182,7 +182,7 @@ fun AppearanceScreen() {
             "Když na Pi hraje hudba, ovládáš ji z oznámení, z hodinek, Bluetooth sluchátek a tlačítky hlasitosti.")
         if (st.mediaSessionEnabled) {
             ToggleRow("Zobrazovat i při Spotify Connect", st.mediaSessionSpotify, { v -> update { it.copy(mediaSessionSpotify = v) } },
-                "Vypnuto = když na Pi hraje Spotify, přehrávač RPIcore se v oznámení nezobrazí a nepřekáží ovládání v aplikaci Spotify.")
+                "Zapnuto = se Spotify Soloist ovládáš Spotify i z oznámení RPIcore. Vypnuto = když na Pi hraje Spotify, přehrávač RPIcore se v oznámení nezobrazí a nepřekáží ovládání v aplikaci Spotify.")
             Text("Krok hlasitosti tlačítky: ${st.volumeStep} %", style = MaterialTheme.typography.bodyMedium)
             Slider(st.volumeStep.toFloat(), { v -> update { it.copy(volumeStep = v.toInt()) } }, valueRange = 1f..10f, steps = 8)
             Choice("Tlačítka hlasitosti ovládají", listOf(VolumeTarget.AUTO to "Automaticky (BT reproduktor, je-li připojen)", VolumeTarget.PLAYER to "Přehrávač na Pi (MPD)",

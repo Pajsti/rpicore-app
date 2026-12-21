@@ -137,8 +137,8 @@ private fun MediaWidget() {
     val m = ui.media
     SectionCard("Média", Icons.Default.MusicNote, actions = { TextButton(onClick = { nav("media") }) { Text("Otevřít") } }) {
         NowPlaying(m, compact = true)
-        if (m?.isExternal == true) Text(if (m.isBluetooth) "Přehrávání ovládej v telefonu." else "Přehrávání ovládej v aplikaci Spotify.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        else Transport(m?.playing == true, onAction = { a -> scope.launch { runCatching { a() }.onFailure { snack.showSnackbar(it.message ?: "Chyba") } } })
+        if (m?.controllable == false) Text(if (m.isBluetooth) "Přehrávání ovládej v telefonu." else "Přehrávání ovládej v aplikaci Spotify.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        else Transport(m?.playing == true, onAction = { a -> scope.launch { runCatching { a() }.onFailure { snack.showSnackbar(it.message ?: "Chyba") } } }, stop = m?.spotifyControl != true)
     }
 }
 
@@ -262,14 +262,14 @@ fun NowPlaying(m: cz.rpicore.app.core.model.MediaState?, compact: Boolean, onSee
 }
 
 @Composable
-fun Transport(playing: Boolean, onAction: (suspend () -> Unit) -> Unit) {
+fun Transport(playing: Boolean, onAction: (suspend () -> Unit) -> Unit, stop: Boolean = true) {
     val g = LocalGraph.current
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = { onAction { g.media.prev() } }) { Icon(Icons.Default.SkipPrevious, "Předchozí") }
         FilledIconButton(onClick = { onAction { g.media.playPause() } }, Modifier.size(56.dp), shape = CircleShape) {
             Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (playing) "Pauza" else "Přehrát", Modifier.size(32.dp))
         }
-        IconButton(onClick = { onAction { g.media.stop() } }) { Icon(Icons.Default.Stop, "Stop") }
+        if (stop) IconButton(onClick = { onAction { g.media.stop() } }) { Icon(Icons.Default.Stop, "Stop") }
         IconButton(onClick = { onAction { g.media.next() } }) { Icon(Icons.Default.SkipNext, "Další") }
     }
 }

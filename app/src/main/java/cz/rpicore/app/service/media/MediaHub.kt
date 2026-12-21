@@ -90,7 +90,9 @@ class MediaHub(private val ctx: Context, val g: AppGraph) {
                 val shown = volume.onServerValue(serverVol)
                 maybeLoadExtra(m)
                 if (m != null && !m.isExternal && m.active) detectCover()
-                _ui.value = MediaUi(media, shown, sink, btAvailable, sink == VolumeSink.PLAYER && (m?.volume ?: 0) < 0,
+                _ui.value = if (m?.spotifyControl == true)
+                    MediaUi(media, shown, sink, btAvailable, false, m.album, m.repeatMode.let { it != null && it != "off" }, m.shuffle == true)
+                else MediaUi(media, shown, sink, btAvailable, sink == VolumeSink.PLAYER && (m?.volume ?: 0) < 0,
                     m?.album ?: extra.first, m?.repeat ?: extra.second, m?.random ?: extra.third)
                 manageSession(media, st.mediaSessionEnabled && s?.can(Perm.MODULES) == true &&
                     (st.mediaSessionSpotify || m?.isSpotify != true), st.mediaGraceMin)
@@ -153,9 +155,14 @@ class MediaHub(private val ctx: Context, val g: AppGraph) {
 
     // ---------------------------------------------------------------- ovládání (UI i session)
 
+    private val cur get() = g.server.status.value?.media
+    /** Spotify přes Soloist: příkazy jdou do `media.spotify_control`, ne do MPD. */
+    private val spotify get() = cur?.spotifyControl == true
+
     suspend fun playPause() {
         val m = g.server.status.value?.media ?: return
-        if (m.playing) { optimistic("pause"); g.api.pauseToggle() }
+        if (m.spotifyControl) { optimistic(if (m.playing) "pause" else "play"); g.api.playPauseFor(m) }
+        else if (m.playing) { optimistic("pause"); g.api.pauseToggle() }
         else if (m.state == "pause") { optimistic("play"); g.api.pauseToggle() } // pause = toggle → pokračuje (`pause 0`)
         else { optimistic("play"); g.api.play() }
         g.server.refreshSoon()
@@ -163,12 +170,22 @@ class MediaHub(private val ctx: Context, val g: AppGraph) {
 
     suspend fun play() { val m = g.server.status.value?.media; if (m?.playing != true) playPause() }
     suspend fun pause() { val m = g.server.status.value?.media; if (m?.playing == true) playPause() }
-    suspend fun next() { g.api.next(); g.server.refreshSoon() }
-    suspend fun prev() { g.api.prev(); g.server.refreshSoon() }
-    suspend fun stop() { optimistic("stop"); g.api.stopPlayback(); g.server.refreshSoon() }
-    suspend fun seek(sec: Double) { g.api.seek(sec); g.server.refreshSoon() }
-    suspend fun setRandom(on: Boolean) { g.api.setRandom(on); extra = extra.copy(third = on); _ui.value = _ui.value.copy(random = on) }
-    suspend fun setRepeat(on: Boolean) { g.api.setRepeat(on); extra = extra.copy(second = on); _ui.value = _ui.value.copy(repeat = on) }
+    suspend fun next() { g.api.nextFor(cur); g.server.refreshSoon() }
+    suspend fun prev() { g.api.prevFor(cur); g.server.refreshSoon() }
+    suspend fun stop() { val m = cur; optimistic(if (m?.spotifyControl == true) "pause" else "stop"); g.api.stopFor(m); g.server.refreshSoon() }
+    suspend fun seek(sec: Double) { if (spotify) g.api.spotify("seek", sec) else g.api.seek(sec); g.server.refreshSoon() }
+    suspend fun setRandom(on: Boolean) {
+        if (spotify) { g.api.spotify("shuffle", on); _ui.value = _ui.value.copy(random = on); g.server.refreshSoon(); return }
+        g.api.setRandom(on); extra = extra.copy(third = on); _ui.value = _ui.value.copy(random = on)
+    }
+    suspend fun setRepeat(on: Boolean) {
+        if (spotify) { setSpotifyRepeat(if (on) "context" else "off"); return }
+        g.api.setRepeat(on); extra = extra.copy(second = on); _ui.value = _ui.value.copy(repeat = on)
+    }
+    /** Spotify: off | context (playlist/album) | track. */
+    suspend fun setSpotifyRepeat(mode: String) { g.api.spotify("repeat", mode); _ui.value = _ui.value.copy(repeat = mode != "off"); g.server.refreshSoon() }
+    /** Hlasitost Soloistu (vlastní softwarová, nezávislá na hlasitosti DACu). */
+    suspend fun setSpotifyVolume(v: Int) { g.api.spotify("volume", v.coerceIn(0, 100)); g.server.refreshSoon() }
 
     private fun optimistic(state: String) { optimisticState = state to System.currentTimeMillis() }
 

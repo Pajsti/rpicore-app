@@ -66,7 +66,8 @@ fun MediaScreen() {
             }
         }
     }
-    if (running) QueueCard(actions)
+    val spc = s?.media?.spotifyControl == true
+    if (running) { if (spc) SpotifyQueueCard() else QueueCard(actions) }
     if (running) LibraryCard(actions)
     RadioCard(cfg, running, actions) { cfgL.reload() }
 
@@ -119,7 +120,8 @@ private fun PlayerCard(running: Boolean, cfg: JsonObject?, actions: Actions) {
     SectionCard {
         val pickCover = rememberCoverPicker(actions)
         val confirm = rememberConfirm()
-        NowPlaying(m, compact = false, onSeek = if (m != null && !m.isExternal && !m.radio) ({ v -> run { g.media.seek(v) } }) else null,
+        val sp = m?.spotifyControl == true
+        NowPlaying(m, compact = false, onSeek = if (m != null && m.seekable) ({ v -> run { g.media.seek(v) } }) else null,
             onArtClick = if (running) pickCover else null)
         val coverFile = m?.file?.takeIf { running && m.active && !m.isExternal && !m.radio }
         if (coverFile != null) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -129,9 +131,23 @@ private fun PlayerCard(running: Boolean, cfg: JsonObject?, actions: Actions) {
                 actions.run("coverrm", refresh = false, onDone = { Covers.invalidate(coverFile) }) { g.api.media("remove_cover", coverFile, cls = IDEM) } } }) { Text("Odebrat") }
         }
         confirm.Dialog()
-        if (m?.isExternal == true) Text(if (m.isBluetooth) "Přehrávání ovládej v telefonu." else "Přehrávání ovládej v aplikaci Spotify.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        else if (running) Transport(m?.playing == true, run)
-        if (running) {
+        if (m?.controllable == false) Text(if (m.isBluetooth) "Přehrávání ovládej v telefonu." else "Přehrávání ovládej v aplikaci Spotify.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        else if (running) Transport(m?.playing == true, run, stop = !sp)
+        if (running && sp) {
+            // Spotify Soloist: náhodně a opakování (vypnuto → playlist → skladba) jako v aplikaci Spotify
+            val rep = m?.repeatMode ?: "off"
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                FilterChip(m?.shuffle == true, { run { g.media.setRandom(m?.shuffle != true) } }, { Text("Náhodně") }, leadingIcon = { Icon(Icons.Default.Shuffle, null) })
+                Spacer(Modifier.width(8.dp))
+                FilterChip(rep != "off", { run { g.media.setSpotifyRepeat(when (rep) { "off" -> "context"; "context" -> "track"; else -> "off" }) } },
+                    { Text(when (rep) { "context" -> "Opakovat playlist"; "track" -> "Opakovat skladbu"; else -> "Opakovat" }) },
+                    leadingIcon = { Icon(if (rep == "track") Icons.Default.RepeatOne else Icons.Default.Repeat, null) })
+            }
+            m?.context?.let { c ->
+                val t = mapOf("playlist" to "Playlist", "album" to "Album", "artist" to "Interpret", "show" to "Podcast")[m.contextType]
+                Text(if (t != null) "$t: $c" else c, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        } else if (running) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 FilterChip(ui.random == true, { run { g.media.setRandom(ui.random != true) } }, { Text("Náhodně") }, leadingIcon = { Icon(Icons.Default.Shuffle, null) })
                 Spacer(Modifier.width(8.dp))
@@ -141,13 +157,23 @@ private fun PlayerCard(running: Boolean, cfg: JsonObject?, actions: Actions) {
             val auto = m?.autoplay != false
             FilterChip(auto, { actions.run("autoplay", if (auto) "Po frontě přehrávání skončí" else "Po frontě pokračuje knihovna") { g.api.media("set_autoplay", !auto, cls = IDEM) } },
                 { Text("Pokračovat knihovnou") }, leadingIcon = { Icon(Icons.Default.AllInclusive, null) })
+        }
+        if (running) {
             // Hlasitost přehrávače (MPD mixer) – posílá se až po puštění posuvníku, jako `onchange` ve WebUI.
             val serverVol = s_volume(m?.volume)
             var vol by remember { mutableStateOf<Float?>(null) }
             if ((m?.volume ?: 0) < 0) Note("Přehrávač nemá softwarový mixer – hlasitost řídí výstupní zařízení.", NoteKind.WARN)
-            else VolumeRow(Icons.AutoMirrored.Filled.VolumeUp, "Hlasitost", vol ?: serverVol, { vol = it }) {
+            else VolumeRow(Icons.AutoMirrored.Filled.VolumeUp, if (sp) "DAC" else "Hlasitost", vol ?: serverVol, { vol = it }) {
                 val v = vol?.toInt() ?: return@VolumeRow
                 actions.run("vol", refresh = true, onDone = { vol = null }) { g.api.setVolume(v) }
+            }
+            // Spotify Soloist má vlastní hlasitost (jako posuvník v aplikaci Spotify) – druhý posuvník
+            if (sp) {
+                var spVol by remember { mutableStateOf<Float?>(null) }
+                VolumeRow(Icons.Default.MusicNote, "Spotify", spVol ?: s_volume(m?.spotifyVolume), { spVol = it }, enabled = m?.spotifyVolume != null) {
+                    val v = spVol?.toInt() ?: return@VolumeRow
+                    actions.run("spvol", refresh = true, onDone = { delay(600); spVol = null }) { g.media.setSpotifyVolume(v) }
+                }
             }
             if (cfg?.get("bluetooth")?.get("enabled").bool == true) BtVolumeRow(actions)
         }
@@ -223,6 +249,30 @@ private fun QueueCard(actions: Actions) {
         }
     }
     confirm.Dialog()
+}
+
+/** Fronta Spotify (Soloist `get_queue`): jen ke čtení, pořadí se mění v aplikaci Spotify. */
+@Composable
+private fun SpotifyQueueCard() {
+    val g = LocalGraph.current
+    val s by g.server.status.collectAsStateWithLifecycle()
+    val m = s?.media
+    val q = rememberLoad("spq", "${m?.title}|${m?.artist}|${m?.shuffle}") { g.api.spotifyQueue(20).obj ?: JsonObject(emptyMap()) }
+    val up = q.data?.get("upcoming").objects()
+    SectionCard("Fronta", Icons.AutoMirrored.Filled.QueueMusic, subtitle = if (up.isNotEmpty()) "${up.size} skl." else null) {
+        Text("Fronta Spotify – pořadí měníš v aplikaci Spotify.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (q.data == null && q.error != null) ErrorCard(q.error!!) { q.reload() }
+        Column(Modifier.heightIn(max = 360.dp).verticalScrollSafe()) {
+            if (m != null && m.active) ListRow(listOf(m.artist, m.title).filter { it.isNotBlank() }.joinToString(" – "), if (m.playing) "hraje" else "pozastaveno",
+                leading = { Box(Modifier.width(28.dp), contentAlignment = Alignment.Center) { Icon(Icons.AutoMirrored.Filled.VolumeUp, null, tint = MaterialTheme.colorScheme.primary) } })
+            up.forEachIndexed { n, i ->
+                ListRow(listOf(i["artist"].str.orEmpty(), i["title"].str.orEmpty()).filter { it.isNotBlank() }.joinToString(" – "),
+                    i["duration"].double?.takeIf { it > 0 }?.let { mmss(it) },
+                    leading = { Box(Modifier.width(28.dp), contentAlignment = Alignment.Center) {
+                        Text("${n + 1}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } })
+            }
+        }
+    }
 }
 
 @Composable

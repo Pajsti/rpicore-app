@@ -119,11 +119,21 @@ data class MediaState(
     val radio: Boolean, val elapsed: Double?, val duration: Double?, val volume: Int?, val pos: Int?, val qlen: Int?,
     val cover: String?, val client: String?, val file: String?, val repeat: Boolean?, val random: Boolean?,
     val receivedAtMs: Long, val autoplay: Boolean? = null,
+    /** Spotify Soloist: RPIcore ho umí ovládat (server `media.spotify_control`). librespot ne. */
+    val controls: Boolean = false, val shuffle: Boolean? = null, val repeatMode: String? = null,
+    val spotifyVolume: Int? = null, val context: String? = null, val contextType: String? = null,
+    val actions: List<String> = emptyList(),
 ) {
     val isSpotify get() = source == "spotify"
+    /** Spotify Connect přes Soloist – play/pauza/další/posun/náhodně/opakování/hlasitost jdou přes RPIcore. */
+    val spotifyControl get() = isSpotify && controls
+    /** Přehrávání jde ovládat z RPIcore (MPD nebo Spotify Soloist; ne librespot ani telefon přes BT). */
+    val controllable get() = !isExternal || spotifyControl
+    /** Posun ve skladbě: MPD mimo rádio, nebo Spotify přes Soloist. */
+    val seekable get() = controllable && !radio && (duration ?: 0.0) > 0
     /** Telefon hraje do RPIcore přes Bluetooth (přijímač) – ovládá se v telefonu. */
     val isBluetooth get() = source == "bluetooth"
-    /** Přehrávání, které RPIcore neovládá (Spotify Connect, telefon přes Bluetooth). */
+    /** Přehrávání mimo MPD (Spotify Connect, telefon přes Bluetooth): obal, fronta a knihovna nejsou z MPD. */
     val isExternal get() = isSpotify || isBluetooth
     val playing get() = state == "play"
     val active get() = state == "play" || state == "pause"
@@ -137,6 +147,7 @@ data class MediaState(
     }
 
     companion object {
+        private val REPEAT_MODES = setOf("off", "context", "track")
         fun parse(j: JsonElement?, now: Long): MediaState? {
             val o = j.obj ?: return null
             return MediaState(
@@ -146,6 +157,9 @@ data class MediaState(
                 volume = o["volume"].double?.toInt(), pos = o["pos"].int, qlen = o["qlen"].int, cover = o["cover"].str?.takeIf { it.isNotBlank() },
                 client = o["client"].str, file = o["file"].str, repeat = o["repeat"].bool, random = o["random"].bool, receivedAtMs = now,
                 autoplay = o["autoplay"].bool,
+                controls = o["controls"].bool == true, shuffle = o["shuffle"].bool, repeatMode = o["repeat"].str?.takeIf { it in REPEAT_MODES },
+                spotifyVolume = o["spotify_volume"].double?.toInt(), context = o["context"].str?.takeIf { it.isNotBlank() },
+                contextType = o["context_type"].str?.takeIf { it.isNotBlank() }, actions = o["actions"].strings(),
             )
         }
     }
