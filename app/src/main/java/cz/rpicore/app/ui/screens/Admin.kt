@@ -178,12 +178,12 @@ private fun PasswordCard(actions: Actions) {
     var old by remember { mutableStateOf("") }; var n1 by remember { mutableStateOf("") }; var n2 by remember { mutableStateOf("") }
     SectionCard("Zabezpečení", Icons.Default.Lock) {
         Field("Současné heslo", old, { old = it }, password = true)
-        Field("Nové heslo", n1, { n1 = it }, password = true, hint = "Aspoň 4 znaky")
+        Field("Nové heslo", n1, { n1 = it }, password = true, hint = "Aspoň 10 znaků")
         Field("Nové heslo znovu", n2, { n2 = it }, password = true)
         Buttons {
             Button(enabled = !actions.isBusy("pw"), onClick = {
                 when {
-                    n1.length < 4 -> actions.toast("Nové heslo musí mít aspoň 4 znaky")
+                    n1.length < 10 -> actions.toast("Nové heslo musí mít aspoň 10 znaků")
                     n1 != n2 -> actions.toast("Hesla se neshodují")
                     else -> { val nw = n1
                         actions.run("pw", "Heslo změněno", refresh = false, onDone = {
@@ -250,7 +250,7 @@ private fun UsbCard(actions: Actions, confirm: ConfirmState, showOutput: (Pair<S
 internal object Mytail {
     data class Item(val key: String, val title: String, val desc: String)
     val items = listOf(
-        Item("funnel", "Funnel", "Veřejně na internetu: :443 → Pi-hole, :8443 → rpicore"),
+        Item("funnel", "Funnel", "RPIcore veřejně na internetu (https, port 8443), jen s heslem"),
         Item("lan", "LAN access", "Domácí síť (LAN) přes tailnet"),
         Item("exit", "Exit node", "RPi jako výstupní uzel pro internet"),
     )
@@ -269,7 +269,7 @@ internal object Mytail {
 
     /** Varování před akcí, která může někoho odříznout nebo něco zveřejnit. */
     fun warning(key: String, on: Boolean): String? = when {
-        key == "funnel" && on -> "Funnel zveřejní Pi-hole a panel rpicore na internetu (https)."
+        key == "funnel" && on -> "Funnel zveřejní panel RPIcore na internetu (https, port 8443). Chrání ho jen heslo, měj ho dlouhé."
         key == "lan" && !on -> "Kdo se do domácí sítě připojuje přes Tailscale (např. WLED), ztratí přístup."
         key == "exit" && !on -> "Zařízení, která přes RPi chodí na internet, přijdou o spojení."
         else -> null
