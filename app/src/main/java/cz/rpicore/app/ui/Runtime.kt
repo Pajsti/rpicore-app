@@ -87,13 +87,13 @@ class Actions(private val scope: CoroutineScope, private val snack: SnackbarHost
         scope.launch {
             try {
                 val r = block()
-                success?.let { snack.showSnackbar(it, duration = SnackbarDuration.Short) }
+                success?.let { show(it) }
                 onDone?.invoke(r)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e
             } catch (e: RpiError.Timeout) {
-                if (e.sent) { snack.showSnackbar("Výsledek neznámý – server neodpověděl, ověřuji stav…") } else snack.showSnackbar(e.userMessage())
+                show(if (e.sent) "Výsledek neznámý – server neodpověděl, ověřuji stav…" else e.userMessage())
             } catch (e: Exception) {
-                snack.showSnackbar(e.userMessage(), duration = SnackbarDuration.Long)
+                show(e.userMessage(), SnackbarDuration.Long)
             } finally {
                 busy.remove(key)
                 if (refresh) g.server.refreshSoon()
@@ -101,7 +101,12 @@ class Actions(private val scope: CoroutineScope, private val snack: SnackbarHost
         }
     }
 
-    fun toast(msg: String) { scope.launch { snack.showSnackbar(msg) } }
+    fun toast(msg: String) = show(msg)
+
+    /** showSnackbar čeká, až hláška zmizí (~4 s) – proto zvlášť, jinak by akce zůstala celou dobu „busy“ a další se zahodily. */
+    private fun show(msg: String, duration: SnackbarDuration = SnackbarDuration.Short) {
+        scope.launch { snack.currentSnackbarData?.dismiss(); snack.showSnackbar(msg, duration = duration) }
+    }
 }
 
 @Composable

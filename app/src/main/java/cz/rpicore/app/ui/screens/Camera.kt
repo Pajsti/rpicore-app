@@ -122,6 +122,7 @@ private fun MotionCard(cfg: JsonObject, actions: Actions) {
                     "clips.pre_seconds" to (pre.toIntOrNull() ?: 15).coerceIn(0, 60), "clips.post_seconds" to (post.toIntOrNull() ?: 15).coerceIn(1, 120)))
             }
         }) { Text("Uložit časy") }
+        ZonesRow(mot?.get("zones"), cfg["resolution"], actions)
         Note("Klip jde spustit i z automatizace akcí camera:clip (nebo camera:clip:60 = 60 s po), třeba při krmení.")
     }
 }
@@ -156,12 +157,10 @@ private fun ImageCard(actions: Actions) {
     val h = d["controls"].obj ?: JsonObject(emptyMap())
     val c = d["config"].obj ?: JsonObject(emptyMap())
     fun range(name: String) = h[name].obj?.let { (it["min"].int ?: 0)..(it["max"].int ?: 0) }
-    fun save(vararg kv: Pair<String, Any?>, reload: Boolean = false) = actions.run("ctl", "Nastaveno", refresh = false, onDone = { if (reload) load.reload() }) {
-        g.api.setConfig("camera", kv.associate { "controls.${it.first}" to it.second })
-        val r = g.api.applyCameraControls().obj
-        val errs = r?.get("errors").obj?.keys.orEmpty()
-        if (errs.isNotEmpty()) throw IllegalStateException("Kamera nepřijala: " + errs.joinToString())
-    }
+    val scope = rememberCoroutineScope()
+    val pump = remember { ControlPump(scope, { v, s -> g.api.setCameraControls(v, s).obj?.get("errors").obj?.keys.orEmpty() }, actions::toast) }
+    fun live(key: String, v: Any?) = pump.push(mapOf(key to v), save = false)
+    fun save(vararg kv: Pair<String, Any?>, reload: Boolean = false) = pump.push(kv.toMap(), save = true) { if (reload) load.reload() }
     key(load.reloadKey) {
         var fa by remember { mutableStateOf(c["focus_auto"].bool != false) }
         var focus by remember { mutableFloatStateOf((c["focus"].int ?: 0).toFloat()) }
@@ -180,22 +179,22 @@ private fun ImageCard(actions: Actions) {
             if (h.containsKey("focus_automatic_continuous")) ToggleRow("Automatické ostření", fa, { fa = it; save("focus_auto" to it) }, "Vypni a zaostři ručně, když kamera „pumpuje“.")
             range("focus_absolute")?.let { r ->
                 Text("Ostření: ${focus.toInt()} (nízko = daleko)", style = MaterialTheme.typography.bodyMedium, color = if (fa) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
-                Slider(focus, { focus = it }, enabled = !fa, valueRange = r.first.toFloat()..r.last.toFloat(), onValueChangeFinished = { save("focus" to focus.toInt()) })
+                Slider(focus, { focus = it; live("focus", it.toInt()) }, enabled = !fa, valueRange = r.first.toFloat()..r.last.toFloat(), onValueChangeFinished = { save("focus" to focus.toInt()) })
             }
             if (h.containsKey("auto_exposure")) ToggleRow("Automatická expozice", ea, { ea = it; save("exposure_auto" to it) }, "Ruční expozice drží stálý jas; dlouhá ubírá fps.")
             if (exR != null) {
                 val v = exVal(exP)
                 Text("Expozice: ${if (v < 100) "%.1f".format(v / 10.0) else "${v / 10}"} ms (delší = světlejší)", style = MaterialTheme.typography.bodyMedium,
                     color = if (ea) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
-                Slider(exP, { exP = it }, enabled = !ea, onValueChangeFinished = { save("exposure" to exVal(exP)) })
+                Slider(exP, { exP = it; live("exposure", exVal(it)) }, enabled = !ea, onValueChangeFinished = { save("exposure" to exVal(exP)) })
             }
             range("brightness")?.let { r ->
                 Text("Jas: ${bri.toInt()}", style = MaterialTheme.typography.bodyMedium)
-                Slider(bri, { bri = it }, valueRange = r.first.toFloat()..r.last.toFloat(), onValueChangeFinished = { save("brightness" to bri.toInt()) })
+                Slider(bri, { bri = it; live("brightness", it.toInt()) }, valueRange = r.first.toFloat()..r.last.toFloat(), onValueChangeFinished = { save("brightness" to bri.toInt()) })
             }
             range("contrast")?.let { r ->
                 Text("Kontrast: ${con.toInt()}", style = MaterialTheme.typography.bodyMedium)
-                Slider(con, { con = it }, valueRange = r.first.toFloat()..r.last.toFloat(), onValueChangeFinished = { save("contrast" to con.toInt()) })
+                Slider(con, { con = it; live("contrast", it.toInt()) }, valueRange = r.first.toFloat()..r.last.toFloat(), onValueChangeFinished = { save("contrast" to con.toInt()) })
             }
             if (h.containsKey("power_line_frequency")) Choice("Frekvence sítě (proti blikání)", listOf(50 to "50 Hz (Evropa)", 60 to "60 Hz", 0 to "Vypnuto"), pl) { pl = it; save("power_line" to it) }
             OutlinedButton(onClick = { save("focus_auto" to true, "exposure_auto" to true, "brightness" to 0, "contrast" to 128, "power_line" to 50, reload = true) }) {

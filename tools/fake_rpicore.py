@@ -43,7 +43,8 @@ CAMERA_PERMS = {"get_mode": "view_stream", "get_status_info": "view_stream",
                 "take_snapshot": "snapshot", "start_recording": "recording",
                 "stop_recording": "recording", "is_recording": "recording",
                 "save_clip": "recording", "clip_status": "view_stream",
-                "audio_status": "view_stream"}
+                "audio_status": "view_stream",
+                "camera_controls": "config", "set_controls": "config"}
 BLOCKED = {"start", "stop", "restart", "load", "unload", "configure"}
 COOKIE = "rpicore_sess"
 
@@ -75,6 +76,9 @@ class State:
             {"ts": "2026-11-30T07:01:00", "source": "plán", "result": "ok", "cycles": 2}]}
         self.camera_mode = "away"
         self.motion_count = 0
+        self.zones = []
+        self.controls = {"focus_auto": True, "focus": 0, "exposure_auto": True, "exposure": 156,
+                         "brightness": 0, "contrast": 128, "power_line": 50}
         self.modules = {n: {"status": "running", "version": "1.0.0", "description": n,
                             "config": {"auto_start": True}}
                         for n in ("utility", "webui", "media", "camera", "fishfeeder")}
@@ -314,6 +318,8 @@ def make_handler(st: State):
             if p.startswith("/api/config/"):
                 if not self._perm("config"):
                     return
+                if p.endswith("/camera") and "motion.zones" in body:
+                    st.zones = body["motion.zones"]
                 return self._json({"ok": True})
             if p == "/api/files/delete":
                 if not self._perm("files"):
@@ -378,7 +384,7 @@ def make_handler(st: State):
                             {"name": "Jazz FM", "url": "http://media-ice.musicradio.com/JazzFMMP3"}]}
             if mod == "camera":
                 return {"mode": st.camera_mode, "motion": {"enabled": True, "sensitivity": 25,
-                                                           "cooldown": 5, "record": False},
+                                                           "cooldown": 5, "record": False, "zones": st.zones},
                         "clips": {"pre_seconds": 15, "post_seconds": 15},
                         "audio": {"enabled": False, "gain": 70}, "resolution": [640, 480], "fps": 15}
             return {}
@@ -401,7 +407,7 @@ def make_handler(st: State):
                 elif mod == "fishfeeder":
                     r = self._feeder_call(meth, args)
                 elif mod == "camera":
-                    r = self._camera_call(meth)
+                    r = self._camera_call(meth, args)
                 else:
                     return self._json({"ok": False, "error": f"Metoda '{meth}' není dostupná"})
             except Exception as e:  # noqa
@@ -485,7 +491,15 @@ def make_handler(st: State):
                 return []
             raise RuntimeError(f"Metoda '{meth}' není dostupná")
 
-        def _camera_call(self, meth):
+        def _camera_call(self, meth, a=()):
+            if meth == "camera_controls":
+                return {"controls": {"auto_exposure": {"min": 0, "max": 3, "value": 3},
+                                     "exposure_time_absolute": {"min": 2, "max": 5000, "value": 156},
+                                     "brightness": {"min": -128, "max": 127, "value": 0}},
+                        "config": st.controls, "error": None}
+            if meth == "set_controls":
+                st.controls.update(a[0])
+                return {"ok": True, "applied": a[0], "errors": {}}
             if meth == "get_mode":
                 return st.camera_mode
             if meth == "get_status_info":

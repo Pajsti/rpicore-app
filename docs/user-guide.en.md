@@ -31,6 +31,8 @@ pulse timing and the feeding history.
 ### Kamera (Camera)
 - **Živý obraz** (live view); **Doma / Pryč** (home / away) mode, where *Doma* means privacy and the
   camera sends no picture; snapshot, save clip, recording.
+- **Detekce pohybu → Oblasti detekce** (detection zones): draw around places to watch (*Hlídat*) or ignore
+  (*Nehlídat*) in the camera picture.
 - **Obraz** (picture): focus, exposure, brightness, contrast and mains frequency (50 Hz in Europe).
 - **Timeline of recordings**: pick a day. The timeline shows stretches with motion, and snapshots.
   - Pinch to zoom (from the whole day down to 2 minutes), drag to move, or use **+**, **−** and

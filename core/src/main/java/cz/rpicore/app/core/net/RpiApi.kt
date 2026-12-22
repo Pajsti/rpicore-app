@@ -58,8 +58,9 @@ class RpiApi(val c: RpiClient) {
     suspend fun saveClip() = c.call("camera", "save_clip", cls = UNSAFE)
     /** Ovládací prvky obrazu (rozsahy z kamery + uložené hodnoty). */
     suspend fun cameraControls() = c.call("camera", "camera_controls")
-    /** Použije uložené `controls.*` hned (ostření, expozice, jas…). */
-    suspend fun applyCameraControls() = c.call("camera", "apply_controls", cls = IDEM)
+    /** Změní prvky obrazu (expozice, jas…) hned v kameře; [save] = false je jen náhled při tažení posuvníku. */
+    suspend fun setCameraControls(values: Map<String, Any?>, save: Boolean) =
+        c.call("camera", "set_controls", listOf(values, save), cls = IDEM)
 
     // ---------- krmítko (§5.2)
     suspend fun feederState() = c.call("fishfeeder", "get_state")

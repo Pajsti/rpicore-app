@@ -26,6 +26,7 @@ a historie krmení.
 ### Kamera
 - **Živý obraz**, přepnutí **Doma / Pryč** (Doma = soukromí, kamera neposílá obraz), snímek, uložení
   klipu, nahrávání.
+- **Detekce pohybu → Oblasti detekce**: v obraze kamery obtáhni místa, která se mají hlídat, nebo naopak vynechat.
 - **Obraz**: ostření, expozice, jas, kontrast a frekvence sítě (v Evropě 50 Hz).
 - **Časová osa záznamů**: vyber den. Na ose jsou úseky s pohybem a snímky.
   - Přiblížení prsty (od celého dne až po 2 minuty), posun tažením, tlačítka **+**, **−** a
