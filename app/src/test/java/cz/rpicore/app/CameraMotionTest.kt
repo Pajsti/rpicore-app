@@ -1,0 +1,87 @@
+package cz.rpicore.app
+
+import cz.rpicore.app.ui.screens.MotionMap
+import cz.rpicore.app.ui.screens.MotionScan
+import cz.rpicore.app.ui.screens.Zone
+import org.junit.Assert.*
+import org.junit.Test
+import java.util.BitSet
+
+class CameraMotionTest {
+    private val w = MotionMap.W
+    private val gh = MotionMap.gridHeight(640, 480)
+
+    private fun lcg(seed: Int): IntArray { var x = seed; return IntArray(w * gh) { x = (x * 1103515245 + 12345) and 0x7fffffff; x shr 16 and 0xff } }
+    private val ref = lcg(1).map { 60 + it % 120 }.toIntArray()
+    private val noise = lcg(2).map { it % 5 - 2 }
+
+    /** Šum + posun jasu celého obrazu + jedno místo (buňky 24..43 × 8..19) jasnější o [dv]. */
+    private fun frame(shift: Int, dv: Int) = IntArray(w * gh) { i ->
+        val v = (ref[i] + shift + noise[i]).coerceIn(0, 255)
+        if (i % w in 24..43 && i / w in 8..19) (v + dv).coerceIn(0, 255) else v
+    }
+
+    private val zones = listOf(
+        Zone(false, listOf(Zone.Pt(.1f, .1f), Zone.Pt(.6f, .15f), Zone.Pt(.5f, .7f))),
+        Zone(true, listOf(Zone.Pt(.25f, .25f), Zone.Pt(.5f, .25f), Zone.Pt(.5f, .6f), Zone.Pt(.2f, .55f))))
+
+    /** Čísla spočítal detektor z Pi (`changed_cells` v camera/zones.py) nad stejnými daty; -1 = pod prahem. */
+    @Test fun findsTheSameMotionAsThePi() {
+        assertEquals(60, gh)
+        assertEquals(373, MotionMap.mask(zones, gh).count { it })
+        // posun jasu, zjasnění místa, citlivost, s oblastmi (0/1), počet změněných buněk
+        val expected = listOf(
+            listOf(0, 10, 25, 0, -1), listOf(0, 10, 25, 1, -1), listOf(0, 10, 78, 0, 44), listOf(0, 10, 78, 1, 31),
+            listOf(0, 10, 85, 0, 146), listOf(0, 10, 85, 1, 95), listOf(0, 10, 100, 0, 240), listOf(0, 10, 100, 1, 157),
+            listOf(0, 14, 25, 0, -1), listOf(0, 14, 25, 1, -1), listOf(0, 14, 78, 0, 240), listOf(0, 14, 78, 1, 157),
+            listOf(0, 14, 85, 0, 240), listOf(0, 14, 85, 1, 157), listOf(0, 14, 100, 0, 240), listOf(0, 14, 100, 1, 157),
+            listOf(0, 40, 25, 0, 240), listOf(0, 40, 25, 1, 157), listOf(0, 40, 78, 0, 240), listOf(0, 40, 78, 1, 157),
+            listOf(0, 40, 85, 0, 240), listOf(0, 40, 85, 1, 157), listOf(0, 40, 100, 0, 240), listOf(0, 40, 100, 1, 157),
+            listOf(-12, 10, 25, 0, -1), listOf(-12, 10, 25, 1, -1), listOf(-12, 10, 78, 0, 44), listOf(-12, 10, 78, 1, 31),
+            listOf(-12, 10, 85, 0, 146), listOf(-12, 10, 85, 1, 95), listOf(-12, 10, 100, 0, 240), listOf(-12, 10, 100, 1, 157),
+            listOf(-12, 14, 25, 0, -1), listOf(-12, 14, 25, 1, -1), listOf(-12, 14, 78, 0, 240), listOf(-12, 14, 78, 1, 157),
+            listOf(-12, 14, 85, 0, 240), listOf(-12, 14, 85, 1, 157), listOf(-12, 14, 100, 0, 240), listOf(-12, 14, 100, 1, 157),
+            listOf(-12, 40, 25, 0, 240), listOf(-12, 40, 25, 1, 157), listOf(-12, 40, 78, 0, 240), listOf(-12, 40, 78, 1, 157),
+            listOf(-12, 40, 85, 0, 240), listOf(-12, 40, 85, 1, 157), listOf(-12, 40, 100, 0, 240), listOf(-12, 40, 100, 1, 157),
+            listOf(25, 10, 25, 0, -1), listOf(25, 10, 25, 1, -1), listOf(25, 10, 78, 0, 44), listOf(25, 10, 78, 1, 31),
+            listOf(25, 10, 85, 0, 146), listOf(25, 10, 85, 1, 95), listOf(25, 10, 100, 0, 240), listOf(25, 10, 100, 1, 157),
+            listOf(25, 14, 25, 0, -1), listOf(25, 14, 25, 1, -1), listOf(25, 14, 78, 0, 240), listOf(25, 14, 78, 1, 157),
+            listOf(25, 14, 85, 0, 240), listOf(25, 14, 85, 1, 157), listOf(25, 14, 100, 0, 240), listOf(25, 14, 100, 1, 157),
+            listOf(25, 40, 25, 0, 240), listOf(25, 40, 25, 1, 157), listOf(25, 40, 78, 0, 240), listOf(25, 40, 78, 1, 157),
+            listOf(25, 40, 85, 0, 240), listOf(25, 40, 85, 1, 157), listOf(25, 40, 100, 0, 240), listOf(25, 40, 100, 1, 157))
+        for ((shift, dv, sens, z, n) in expected) {
+            val cells = MotionMap.changed(frame(shift, dv), ref, MotionMap.mask(if (z == 1) zones else emptyList(), gh), sens.toDouble())
+            assertEquals("$shift $dv $sens $z", n, cells?.cardinality() ?: -1)
+        }
+    }
+
+    @Test fun framesTheMovingPlaceAndSkipsLoneDots() {
+        val cells = MotionMap.changed(frame(-12, 40), ref, MotionMap.mask(emptyList(), gh), 85.0)!!
+        cells.set(59 * w + 79)                         // šum v rohu
+        assertEquals(listOf(MotionMap.Box(24f / w, 8f / gh, 44f / w, 20f / gh)), MotionMap.boxes(cells, gh))
+        assertTrue(MotionMap.boxes(BitSet(), gh).isEmpty())
+        // úzký pruh kolem velkého klidného místa: rámeček by tvrdil, že se hýbe i to uvnitř
+        val ring = BitSet().apply { for (x in 10..60) for (y in 10..50) if (x == 10 || x == 60 || y == 10 || y == 50) set(y * w + x) }
+        assertTrue(MotionMap.boxes(ring, gh).isEmpty())
+    }
+
+    /** Jediný odlišný snímek (skok expozice) se nesmí ztratit při žádném fps, porovnává se s obrazem o půl sekundy starším. */
+    @Test fun findsMotionLastingOneFrame() {
+        for ((step, back) in listOf(133L to 4, 33L to 14, 266L to 2, 1000L to 1)) {
+            val scan = MotionScan(MotionMap.mask(emptyList(), gh), gh, 85.0)
+            val hits = (0 until 60).filter { i -> scan.next(i * step, if (i == 20) frame(0, 40) else ref) != null }
+            assertEquals("$step ms", listOf(20, 20 + back), hits)
+        }
+    }
+
+    @Test fun averagesPictureIntoGrid() {
+        val grey = { v: Int -> (0xFF shl 24) or (v shl 16) or (v shl 8) or v }
+        // 160 × 90: levá půlka 100, pravá střídá sloupce 0 a 200
+        val px = IntArray(160 * 90) { i -> grey(if (i % 160 < 80) 100 else if (i % 2 == 0) 0 else 200) }
+        val h = MotionMap.gridHeight(160, 90)
+        assertEquals(45, h)
+        assertTrue(MotionMap.luma(px, 160, 90, h).all { it == 100 })
+        assertTrue(MotionMap.luma(IntArray(40 * 30) { -1 }, 40, 30, 60).all { it == 255 })   // obraz menší než mřížka
+        assertEquals(76, MotionMap.luma(IntArray(80 * 60) { 0xFFFF0000.toInt() }, 80, 60, 60)[0])
+    }
+}

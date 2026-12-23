@@ -16,7 +16,8 @@ climate sensor, Pi-hole, Samba, Tailscale, GPIO automation).
   playing (with the Spotify cover when Spotify Connect plays).
 - Feeder: feed now (with confirmation), feeding plan, relay timing, history.
 - Camera: live view, home/away mode, snapshots and clips, picture controls, and a **timeline of
-  recordings** you can zoom from a whole day down to two minutes; clips play inside the app.
+  recordings** you can zoom from a whole day down to two minutes; clips play inside the app and can show
+  where motion was detected.
 - Media: player, volume (also with the phone's volume keys, the notification and the lock screen),
   queue, internet radio, library, sound output (USB DAC, Bluetooth), Spotify Connect engine.
 - More: automation and physical buttons, Pi-hole, storage, tunnel, Tailscale, logs, terminal,

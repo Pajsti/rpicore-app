@@ -38,6 +38,8 @@ pulse timing and the feeding history.
   - Pinch to zoom (from the whole day down to 2 minutes), drag to move, or use **+**, **−** and
     **celý den** (whole day).
   - Tap a stretch to play the clip inside the app. Double-tap or pinch the video to zoom up to 8×.
+  - **Ukázat pohyb** (show motion) under the video marks the places that move in the picture, and the moments
+    on the slider. Only the app draws it, the file stays as it is. It uses the current zones and sensitivity.
   - A played clip stays on the phone and is deleted an hour after you close it. The phone keeps at
     most 400 MB of clips.
   - On Wi-Fi the neighbouring clips download in the background, so the next one starts at once.

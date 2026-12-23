@@ -1,17 +1,24 @@
 package cz.rpicore.app.core.media
 
+import okio.Buffer
 import okio.BufferedSource
 import java.io.EOFException
 
 /**
  * Streamový čtenář snímků z Matroska souboru s videem **V_MJPEG** (tak nahrává kamera rpicore: `-vcodec copy`).
  * Android MJPEG neumí dekódovat přes MediaCodec, každý blok je ale samostatný JPEG → stačí ho vytáhnout
- * a dekódovat přes BitmapFactory. Čte postupně (bez Range/seeku), zvukovou stopu přeskakuje.
+ * a dekódovat přes BitmapFactory. Čte postupně (bez Range/seeku), zvukovou stopu přeskakuje, nebo ji
+ * s [keepAudio] cestou odkládá do [audio].
  */
-class MkvMjpegReader(private val src: BufferedSource) {
+class MkvMjpegReader(private val src: BufferedSource, private val keepAudio: Boolean = false) {
     data class Frame(val timeMs: Long, val jpeg: ByteArray)
 
     var durationMs: Long? = null; private set
+    /** Dosud přečtený zvuk jako souvislé MP3. */
+    val audio = Buffer()
+    /** V souboru je zvuk, který do [audio] dát nejde (jiný formát než MP3). */
+    var otherAudio = false; private set
+    private var audioTrack: Long? = null
     private var timecodeScale = 1_000_000L      // ns na jednotku
     private var videoTrack: Long? = null
     private var entryNum: Long? = null
@@ -34,11 +41,11 @@ class MkvMjpegReader(private val src: BufferedSource) {
                 SIMPLE_BLOCK, BLOCK -> {
                     val (track, tLen) = readVint()
                     val rel = src.readShort().toLong()
-                    src.readByte() // flags (MJPEG nepoužívá lacing)
+                    val lacing = src.readByte().toInt() and 0x06      // víc rámců v bloku; ffmpeg to nepoužívá
                     val dataLen = size - tLen - 3
                     if (dataLen < 0) throw EOFException("poškozený blok")
                     if (track == videoTrack) return Frame((clusterTc + rel) * timecodeScale / 1_000_000, src.readByteArray(dataLen))
-                    src.skip(dataLen)
+                    if (keepAudio && track == audioTrack && lacing == 0) audio.write(src, dataLen) else src.skip(dataLen)
                 }
                 else -> if (size == UNKNOWN) Unit else src.skip(size)
             }
@@ -46,7 +53,13 @@ class MkvMjpegReader(private val src: BufferedSource) {
     }
 
     private fun resolveTrack() {
-        if (videoTrack == null && entryCodec == "V_MJPEG" && entryNum != null) videoTrack = entryNum
+        val num = entryNum ?: return
+        val codec = entryCodec ?: return
+        when {
+            codec == "V_MJPEG" -> if (videoTrack == null) videoTrack = num
+            codec == "A_MPEG/L3" -> if (audioTrack == null) audioTrack = num
+            codec.startsWith("A_") -> otherAudio = true
+        }
     }
 
     // ---- EBML

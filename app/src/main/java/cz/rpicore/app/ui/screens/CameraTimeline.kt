@@ -45,6 +45,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.ByteArrayDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.source.SilenceMediaSource
 import cz.rpicore.app.core.json.*
 import cz.rpicore.app.core.media.MkvMjpegReader
 import cz.rpicore.app.core.model.CamFiles
@@ -54,6 +55,7 @@ import cz.rpicore.app.ui.components.*
 import cz.rpicore.app.ui.theme.LocalSemantic
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -325,7 +327,7 @@ private fun fmtSpan(ms: Long): String = when {
 
 /**
  * Přehrání záznamu rovnou v appce: kamera ukládá MJPEG v MKV, který Android neumí dekódovat → snímky
- * dekóduje [MkvMjpegReader] + BitmapFactory, zvuk (MP3 stopa) a hodiny dává ExoPlayer ze stejných bajtů.
+ * dekóduje [MkvMjpegReader] + BitmapFactory, zvuk (MP3 stopa) a hodiny dává ExoPlayer.
  * Soubor se načte jen do paměti (nic se neukládá do telefonu).
  */
 @OptIn(UnstableApi::class)
@@ -355,8 +357,8 @@ private fun RecordingPlayer(item: CamItem, onPosition: (Long?) -> Unit, onEnded:
     }
     val data = bytes!!
     // Snímky + oprava časů: staré klipy mají video „zrychlené“ (fps při muxu ≠ skutečné), délka zvuku je správně.
-    val frames = remember(data) {
-        val r = MkvMjpegReader(Buffer().write(data))
+    val r = remember(data) { MkvMjpegReader(Buffer().write(data), keepAudio = true) }
+    val frames = remember(r) {
         val list = generateSequence { runCatching { r.next() }.getOrNull() }.toList()
         val span = list.lastOrNull()?.timeMs ?: 0
         val dur = r.durationMs ?: 0
@@ -366,8 +368,11 @@ private fun RecordingPlayer(item: CamItem, onPosition: (Long?) -> Unit, onEnded:
     }
     val player = remember(data) {
         ExoPlayer.Builder(ctx).build().apply {
-            val ds = androidx.media3.datasource.DataSource.Factory { ByteArrayDataSource(data) }
-            setMediaSource(ProgressiveMediaSource.Factory(ds).createMediaSource(MediaItem.fromUri("rpicore://${item.name}")))
+            // Celé MKV ExoPlayer přetáčet neumí (vždy skočí na začátek), samotné MP3 nebo ticho ano.
+            val sound = if (r.otherAudio) data else r.audio.readByteArray()
+            val ds = androidx.media3.datasource.DataSource.Factory { ByteArrayDataSource(sound) }
+            setMediaSource(if (sound.isNotEmpty()) ProgressiveMediaSource.Factory(ds).createMediaSource(MediaItem.fromUri("rpicore://${item.name}"))
+                else SilenceMediaSource.Factory().setDurationUs((r.durationMs ?: frames.lastOrNull()?.first ?: 0L).coerceAtLeast(1) * 1000).createMediaSource())
             prepare(); playWhenReady = true
         }
     }
@@ -375,6 +380,7 @@ private fun RecordingPlayer(item: CamItem, onPosition: (Long?) -> Unit, onEnded:
     var pos by remember(player) { mutableLongStateOf(0L) }
     var dur by remember(player) { mutableLongStateOf(item.durationMs) }
     var img by remember(player) { mutableStateOf<ImageBitmap?>(null) }
+    var frame by remember(player) { mutableIntStateOf(0) }
     DisposableEffect(player) {
         val l = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
@@ -394,11 +400,34 @@ private fun RecordingPlayer(item: CamItem, onPosition: (Long?) -> Unit, onEnded:
             if (idx != shown && idx < frames.size) {
                 shown = idx
                 val jpeg = frames[idx].second
-                withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)?.asImageBitmap() }?.let { img = it }
+                withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)?.asImageBitmap() }?.let { img = it; frame = idx }
             }
             delay(20)
         }
     }
+    // Volitelná vrstva „kde se hýbe obraz“ (oblasti a citlivost podle současného nastavení detekce).
+    val prefs = remember { ctx.getSharedPreferences("ui", android.content.Context.MODE_PRIVATE) }
+    var showMotion by remember { mutableStateOf(prefs.getBoolean("clip_motion", false)) }
+    val cam = rememberLoad("clipmotion", item.path, enabled = showMotion) { g.api.call("camera", "get_status_info")["config"]["motion"].obj }
+    val moves = remember(player) { mutableStateMapOf<Int, MotionAt>() }     // číslo snímku → kde se hýbe
+    var searched by remember(player) { mutableFloatStateOf(0f) }
+    LaunchedEffect(player, showMotion, cam.data, cam.error) {
+        moves.clear(); searched = 0f
+        if (!showMotion || (cam.data == null && cam.error == null)) return@LaunchedEffect
+        withContext(Dispatchers.Default) {
+            findMotion(frames, Zone.parse(cam.data?.get("zones")), cam.data?.get("sensitivity").double ?: 25.0) { i, m ->
+                ensureActive()
+                if (m != null) moves[i] = m
+                searched = i.toFloat() / frames.size
+            }
+        }
+        searched = 1f
+    }
+    // I pohyb v jediném snímku zůstane chvíli vidět.
+    val motion by remember(player) { derivedStateOf {
+        val since = (frames.getOrNull(frame)?.first ?: 0L) - MOTION_HOLD_MS
+        (frame downTo 0).asSequence().takeWhile { it < frames.size && frames[it].first >= since }.firstNotNullOfOrNull { moves[it] }
+    } }
     // Zoom obrazu: roztažení prsty (až 8×), posun tažením, dvojklep = přiblížit / zpět.
     var zScale by remember(player) { mutableFloatStateOf(1f) }
     var zOff by remember(player) { mutableStateOf(Offset.Zero) }
@@ -427,8 +456,12 @@ private fun RecordingPlayer(item: CamItem, onPosition: (Long?) -> Unit, onEnded:
             })
         },
         contentAlignment = Alignment.Center) {
-        img?.let { Image(it, null, Modifier.fillMaxSize().graphicsLayer { scaleX = zScale; scaleY = zScale; translationX = zOff.x; translationY = zOff.y },
-            contentScale = ContentScale.Fit) } ?: CircularProgressIndicator()
+        img?.let {
+            Box(Modifier.fillMaxSize().graphicsLayer { scaleX = zScale; scaleY = zScale; translationX = zOff.x; translationY = zOff.y }) {
+                Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                motion?.let { m -> Canvas(Modifier.fillMaxSize()) { drawMotion(m, it.width.toFloat() / it.height) } }
+            }
+        } ?: CircularProgressIndicator()
         if (zScale > 1.01f) Text("${"%.1f".format(zScale)}×", Modifier.align(Alignment.TopEnd).padding(8.dp)
             .background(Color.Black.copy(alpha = .55f), MaterialTheme.shapes.small).padding(horizontal = 6.dp, vertical = 2.dp),
             color = Color.White, style = MaterialTheme.typography.labelMedium)
@@ -441,12 +474,33 @@ private fun RecordingPlayer(item: CamItem, onPosition: (Long?) -> Unit, onEnded:
         IconButton(onClick = { toggle() }) {
             Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (playing) "Pauza" else "Přehrát")
         }
-        Slider(pos.toFloat().coerceIn(0f, dur.coerceAtLeast(1).toFloat()), { player.seekTo(it.toLong()) },
-            Modifier.weight(1f), valueRange = 0f..dur.coerceAtLeast(1).toFloat())
+        Box(Modifier.weight(1f), contentAlignment = Alignment.BottomCenter) {
+            Slider(pos.toFloat().coerceIn(0f, dur.coerceAtLeast(1).toFloat()), { player.seekTo(it.toLong()) },
+                Modifier.fillMaxWidth(), valueRange = 0f..dur.coerceAtLeast(1).toFloat())
+            // kdy se v záznamu něco hýbe
+            if (showMotion) Canvas(Modifier.fillMaxWidth().height(5.dp)) {
+                val w = 3.dp.toPx()
+                moves.keys.forEach { i ->
+                    val x = frames[i].first.toFloat() / dur.coerceAtLeast(1) * size.width
+                    drawRect(MotionColor, Offset((x - w / 2).coerceIn(0f, size.width - w), 0f), Size(w, size.height))
+                }
+            }
+        }
         Text("${mmss(pos / 1000.0)} / ${mmss(dur / 1000.0)}", style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        FilterChip(showMotion, { showMotion = !showMotion; prefs.edit().putBoolean("clip_motion", showMotion).apply() }, { Text("Ukázat pohyb") },
+            leadingIcon = { Icon(Icons.Default.CenterFocusStrong, null, Modifier.size(18.dp)) })
+        if (showMotion) Text(when {
+            motion != null -> "Pohyb v obraze"
+            searched < 1f -> "Hledám pohyb… ${(searched * 100).toInt()} %"
+            moves.isEmpty() -> "Podle současného nastavení detekce tu žádný pohyb není"
+            else -> "Teď se nic nehýbe"
+        }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 private const val MAX_INLINE = 60L * 1024 * 1024
+private const val MOTION_HOLD_MS = 700L
 /** Přednačítají se jen menší klipy (na Wi-Fi). */
 private const val MAX_PRELOAD = 30L * 1024 * 1024

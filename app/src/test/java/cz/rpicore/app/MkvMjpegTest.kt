@@ -46,13 +46,28 @@ class MkvMjpegTest {
         assertEquals(listOf(0L, 0L, 1L), frames.map { it.timeMs })
     }
 
+    @Test fun keepsMp3SoundOnlyWhenAsked() {
+        val r = MkvMjpegReader(Buffer().write(synthetic()), keepAudio = true)
+        assertEquals(3, generateSequence { r.next() }.count())
+        assertEquals(listOf<Byte>(1, 2, 3), r.audio.readByteArray().toList())
+        assertEquals(false, r.otherAudio)
+        val plain = MkvMjpegReader(Buffer().write(synthetic()))
+        generateSequence { plain.next() }.count()
+        assertEquals(0L, plain.audio.size)
+        // jiný formát zvuku: poznat, že tam je, a nevydávat ho za MP3
+        val aac = MkvMjpegReader(Buffer().write(String(synthetic(), Charsets.ISO_8859_1).replace("A_MPEG/L3", "A_AAC/XYZ").toByteArray(Charsets.ISO_8859_1)), keepAudio = true)
+        assertEquals(3, generateSequence { aac.next() }.count())
+        assertEquals(0L, aac.audio.size)
+        assertTrue(aac.otherAudio)
+    }
+
     /** Skutečný klip z kamery (není v repu – soukromé video): RPICORE_TEST_CLIP=/cesta/clip.mkv */
     @Test fun realClipIfProvided() {
         val path = System.getenv("RPICORE_TEST_CLIP")
         assumeTrue(path != null && File(path).exists())
-        val r = MkvMjpegReader(File(path!!).source().buffer())
+        val r = MkvMjpegReader(File(path!!).source().buffer(), keepAudio = true)
         val frames = generateSequence { r.next() }.toList()
-        println("frames=${frames.size} first=${frames.first().timeMs} last=${frames.last().timeMs} duration=${r.durationMs}")
+        println("frames=${frames.size} first=${frames.first().timeMs} last=${frames.last().timeMs} duration=${r.durationMs} audio=${r.audio.size} ${r.audio.md5().hex()}")
         assertTrue(frames.size > 50)
         assertTrue(frames.all { it.jpeg[0] == 0xFF.toByte() && it.jpeg[1] == 0xD8.toByte() })
         assertTrue(frames.zipWithNext().all { (a, b) -> b.timeMs >= a.timeMs })

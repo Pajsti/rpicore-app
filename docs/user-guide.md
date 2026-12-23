@@ -33,6 +33,8 @@ a historie krmení.
     **celý den**.
   - Klepnutí na úsek přehraje klip přímo v aplikaci. Dvojklep nebo roztažení prsty přiblíží
     video až 8×.
+  - **Ukázat pohyb** pod videem vyznačí v obraze místa, kde se něco hýbe, a na posuvníku chvíle, kdy se to
+    stalo. Kreslí to jen aplikace, soubor se nemění. Počítá se podle současných oblastí a citlivosti detekce.
   - Přehraný klip zůstane v telefonu a smaže se hodinu po zavření. Telefon drží nejvíc 400 MB
     klipů.
   - Na Wi-Fi se na pozadí stahují sousední klipy, takže další přehrání začne hned.
