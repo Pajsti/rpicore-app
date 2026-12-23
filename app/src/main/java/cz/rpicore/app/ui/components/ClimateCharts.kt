@@ -1,9 +1,13 @@
 package cz.rpicore.app.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import cz.rpicore.app.ui.i18n.Text
 import androidx.compose.runtime.*
@@ -17,7 +21,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextMeasurer
@@ -29,13 +38,24 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cz.rpicore.app.ui.i18n.tr
 import java.util.Calendar
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.log10
 import kotlin.math.pow
+import kotlin.math.roundToInt
 
 /** One measurement from `utility.get_climate_history`: [ts, temperature, humidity, pressure]. */
 data class ClimPoint(val ts: Long, val v: List<Double?>)
+
+/** The measurement closest to [ts], or null where nothing was measured within 20 minutes (same as the WebUI). */
+internal fun nearestPoint(points: List<ClimPoint>, ts: Long): ClimPoint? =
+    points.minByOrNull { abs(it.ts - ts) }?.takeIf { abs(it.ts - ts) <= 1200 }
+
+// space for the value labels left of the plot and the margin right of it
+private val PLOT_L = 44.dp
+private val PLOT_R = 8.dp
+private const val HOLD_MS = 180L
 
 private data class Series(val idx: Int, val name: String, val unit: String, val decimals: Int, val minSpan: Double, val color: Color)
 
@@ -54,7 +74,9 @@ private fun hhmm(ts: Long): String {
 
 /**
  * Temperature, humidity and pressure over the last [rangeH] hours as three stacked charts with a
- * shared time axis (like the WebUI "Grafy" view). Drag or tap to read all three values at a moment.
+ * shared time axis (like the WebUI "Grafy" view). Tap a moment to see its three values in a bubble; it stays
+ * there and can be dragged along the time axis. A tap on the marked moment hides it. Swiping up and down
+ * still scrolls the page.
  */
 @Composable
 fun ClimateCharts(points: List<ClimPoint>, rangeH: Int, modifier: Modifier = Modifier) {
@@ -68,6 +90,11 @@ fun ClimateCharts(points: List<ClimPoint>, rangeH: Int, modifier: Modifier = Mod
     val t0 = now - rangeH * 3600L
     val pts = remember(points, rangeH, now / 60) { points.filter { it.ts >= t0 } }
     var scrubTs by remember(rangeH) { mutableStateOf<Long?>(null) }
+    val at = scrubTs?.let { nearestPoint(pts, it) }
+    // The gesture must not restart when time moves on, so it reads the current values through a state.
+    val axis by rememberUpdatedState(Triple(t0, now, pts))
+    val chartTops = remember { mutableStateListOf(0, 0, 0) }
+    var row by remember { mutableIntStateOf(0) }
 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val note = when {
@@ -75,28 +102,109 @@ fun ClimateCharts(points: List<ClimPoint>, rangeH: Int, modifier: Modifier = Mod
             pts.first().ts - t0 > 1800 -> tr("Data od %s (od spuštění RPi), měření každých 5 min.").format(hhmm(pts.first().ts))
             else -> tr("Měření každých 5 min.")
         }
-        // readout of the scrubbed moment (or the latest values)
-        val at = scrubTs?.let { s -> pts.minByOrNull { kotlin.math.abs(it.ts - s) } }
-        Text(
-            if (at != null) hhmm(at.ts) + "  ·  " + series.joinToString("  ·  ") { s -> at.v.getOrNull(s.idx)?.let { fmtNum(it, s.decimals) + " " + s.unit } ?: "—" }
-            else note,
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        series.forEach { s ->
-            val vals = pts.mapNotNull { it.v.getOrNull(s.idx) }
-            val cur = vals.lastOrNull()
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(s.name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = s.color, modifier = Modifier.weight(1f))
-                Text(cur?.let { fmtNum(it, s.decimals) } ?: "—", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text(" " + s.unit, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 2.dp))
+        Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Box(
+            Modifier.fillMaxWidth().pointerInput(rangeH) {
+                val left = PLOT_L.toPx(); val width = size.width - left - PLOT_R.toPx()
+                fun tsAt(x: Float) = axis.let { (a, b, _) -> a + (((x - left) / width).coerceIn(0f, 1f) * (b - a)).toLong() }
+                fun xOf(ts: Long) = axis.let { (a, b, _) -> left + (ts - a).toFloat() / (b - a) * width }
+                fun pick(x: Float) { scrubTs = nearestPoint(axis.third, tsAt(x))?.ts }
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (down.type == PointerType.Mouse) return@awaitEachGesture        // the mouse only hovers, see below
+                    var tap = false
+                    // sideways or held = drag, up or down = the page scrolls
+                    val drag = withTimeoutOrNull(HOLD_MS) {
+                        while (true) {
+                            val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull false
+                            if (c.isConsumed) return@withTimeoutOrNull false
+                            if (!c.pressed) { tap = true; return@withTimeoutOrNull false }
+                            val d = c.position - down.position
+                            if (abs(d.x) > viewConfiguration.touchSlop && abs(d.x) > abs(d.y)) { c.consume(); return@withTimeoutOrNull true }
+                            if (abs(d.y) > viewConfiguration.touchSlop) return@withTimeoutOrNull false
+                        }
+                        @Suppress("UNREACHABLE_CODE") false
+                    } ?: true
+                    if (!tap && !drag) return@awaitEachGesture
+                    val touched = chartTops.indexOfLast { it <= down.position.y }.coerceAtLeast(0)
+                    if (tap) {
+                        val marked = scrubTs
+                        if (marked != null && abs(xOf(marked) - down.position.x) < 16.dp.toPx()) scrubTs = null
+                        else { row = touched; pick(down.position.x) }
+                        return@awaitEachGesture
+                    }
+                    row = touched
+                    pick(currentEvent.changes.firstOrNull { it.id == down.id }?.position?.x ?: down.position.x)
+                    while (true) {
+                        val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                        c.consume()
+                        if (!c.pressed) break
+                        pick(c.position.x)
+                    }
+                }
+            }.pointerInput(rangeH) {
+                val left = PLOT_L.toPx(); val width = size.width - left - PLOT_R.toPx()
+                awaitPointerEventScope {                                             // mouse over the chart, as in the browser
+                    while (true) {
+                        val e = awaitPointerEvent(); val c = e.changes.first()
+                        if (c.type != PointerType.Mouse) continue
+                        if (e.type == PointerEventType.Exit) scrubTs = null
+                        else if (e.type == PointerEventType.Move || e.type == PointerEventType.Enter) axis.let { (a, b, data) ->
+                            row = chartTops.indexOfLast { it <= c.position.y }.coerceAtLeast(0)
+                            scrubTs = nearestPoint(data, a + (((c.position.x - left) / width).coerceIn(0f, 1f) * (b - a)).toLong())?.ts
+                        }
+                    }
+                }
+            },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                series.forEach { s ->
+                    val vals = pts.mapNotNull { it.v.getOrNull(s.idx) }
+                    val cur = vals.lastOrNull()
+                    Column(Modifier.onPlaced { chartTops[s.idx] = it.positionInParent().y.roundToInt() }) {
+                        Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(bottom = 6.dp)) {
+                            Text(s.name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = s.color, modifier = Modifier.weight(1f))
+                            Text(cur?.let { fmtNum(it, s.decimals) } ?: "—", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text(" " + s.unit, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 2.dp))
+                        }
+                        Chart(pts, s, t0, now, rangeH, at, vals)
+                    }
+                }
             }
-            Chart(pts, s, t0, now, rangeH, scrubTs, { scrubTs = it }, vals)
+            if (at != null) Bubble(at, series, Modifier.layout { m, c ->
+                val p = m.measure(c.copy(minWidth = 0, minHeight = 0))
+                val left = PLOT_L.toPx(); val gap = 12.dp.toPx()
+                val x = left + (at.ts - t0).toFloat() / (now - t0) * (c.maxWidth - left - PLOT_R.toPx())
+                // right of the marked moment, or left of it near the edge; takes no space of its own
+                layout(0, 0) {
+                    val px = if (x + gap + p.width > c.maxWidth) x - gap - p.width else x + gap
+                    p.place(px.roundToInt(), chartTops[row] + 30.dp.roundToPx())
+                }
+            })
+        }
+    }
+}
+
+/** Time and the three values of the marked moment. */
+@Composable
+private fun Bubble(at: ClimPoint, series: List<Series>, modifier: Modifier) {
+    val num = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum")
+    Surface(modifier, shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), shadowElevation = 6.dp) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(hhmm(at.ts), style = num, fontWeight = FontWeight.Bold)
+            series.forEach { s ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.size(8.dp).background(s.color, CircleShape))
+                    Text((at.v.getOrNull(s.idx)?.let { fmtNum(it, s.decimals) } ?: "—") + " " + s.unit, style = num)
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun Chart(pts: List<ClimPoint>, s: Series, t0: Long, t1: Long, rangeH: Int, scrubTs: Long?, onScrub: (Long?) -> Unit, vals: List<Double>) {
+private fun Chart(pts: List<ClimPoint>, s: Series, t0: Long, t1: Long, rangeH: Int, at: ClimPoint?, vals: List<Double>) {
     val tm = rememberTextMeasurer()
     val axisColor = MaterialTheme.colorScheme.onSurfaceVariant
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .6f)
@@ -106,18 +214,8 @@ private fun Chart(pts: List<ClimPoint>, s: Series, t0: Long, t1: Long, rangeH: I
     Canvas(
         Modifier.fillMaxWidth().height(118.dp)
             .semantics { contentDescription = desc }
-            .pointerInput(t0, t1) {
-                val left = 44.dp.toPx(); val right = 8.dp.toPx()
-                fun tsAt(x: Float) = t0 + ((x - left) / (size.width - left - right)).coerceIn(0f, 1f).let { (it * (t1 - t0)).toLong() }
-                detectTapGestures(onPress = { o -> onScrub(tsAt(o.x)); tryAwaitRelease(); onScrub(null) })
-            }
-            .pointerInput(t0, t1) {
-                val left = 44.dp.toPx(); val right = 8.dp.toPx()
-                fun tsAt(x: Float) = t0 + ((x - left) / (size.width - left - right)).coerceIn(0f, 1f).let { (it * (t1 - t0)).toLong() }
-                detectHorizontalDragGestures(onDragEnd = { onScrub(null) }, onDragCancel = { onScrub(null) }) { ch, _ -> onScrub(tsAt(ch.position.x)) }
-            }
     ) {
-        val L = 44.dp.toPx(); val R = 8.dp.toPx(); val T = 6.dp.toPx(); val B = 20.dp.toPx()
+        val L = PLOT_L.toPx(); val R = PLOT_R.toPx(); val T = 6.dp.toPx(); val B = 20.dp.toPx()
         val pw = size.width - L - R; val ph = size.height - T - B
         fun X(t: Long) = L + (t - t0).toFloat() / (t1 - t0) * pw
         // hour ticks
@@ -155,12 +253,11 @@ private fun Chart(pts: List<ClimPoint>, s: Series, t0: Long, t1: Long, rangeH: I
         closeArea()
         drawPath(area, s.color.copy(alpha = .12f))
         drawPath(line, s.color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-        // scrub marker
-        scrubTs?.let { ts ->
-            val near = pts.filter { it.v.getOrNull(s.idx) != null }.minByOrNull { kotlin.math.abs(it.ts - ts) } ?: return@let
-            val x = X(near.ts); val y = Y(near.v[s.idx]!!)
+        // the marked moment, a line through all three charts
+        if (at != null) {
+            val x = X(at.ts)
             drawLine(axisColor.copy(alpha = .7f), Offset(x, T), Offset(x, T + ph), 1.5f)
-            drawCircle(surface, 6.dp.toPx(), Offset(x, y)); drawCircle(s.color, 4.dp.toPx(), Offset(x, y))
+            at.v.getOrNull(s.idx)?.let { drawCircle(surface, 6.dp.toPx(), Offset(x, Y(it))); drawCircle(s.color, 4.dp.toPx(), Offset(x, Y(it))) }
         }
     }
 }
