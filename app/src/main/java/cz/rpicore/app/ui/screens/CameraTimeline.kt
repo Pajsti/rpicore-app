@@ -1,5 +1,7 @@
 package cz.rpicore.app.ui.screens
 
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import cz.rpicore.app.ui.i18n.Icon
 import android.graphics.BitmapFactory
 import androidx.annotation.OptIn
@@ -103,6 +105,10 @@ fun RecordingsCard(reloadKey: Int, actions: Actions) {
     var selected by remember { mutableStateOf<CamItem?>(null) }
     var zoomReq by remember { mutableIntStateOf(0) }
     val confirm = rememberConfirm()
+    // Přehrávač je nad seznamem; po výběru ze seznamu nebo z oznámení se na něj stránka posune.
+    val playerView = remember { BringIntoViewRequester() }
+    var showReq by remember { mutableIntStateOf(0) }
+    LaunchedEffect(showReq) { if (showReq > 0) { delay(150); playerView.bringIntoView() } }
 
     // Výchozí den = nejnovější se záznamy; skok z oznámení na nejbližší záznam.
     LaunchedEffect(days, CameraFocus.atMs) {
@@ -110,7 +116,7 @@ fun RecordingsCard(reloadKey: Int, actions: Actions) {
         if (focus != null && items.isNotEmpty()) {
             val best = items.filter { it.isVideo }.minByOrNull { minOf(kotlin.math.abs(it.startMs - focus), kotlin.math.abs(it.endMs - focus)) }
                 ?: items.minByOrNull { kotlin.math.abs(it.startMs - focus) }
-            if (best != null) { day = best.day(); selected = best; zoomReq++ }
+            if (best != null) { day = best.day(); selected = best; zoomReq++; showReq++ }
             CameraFocus.atMs = null
         } else if (day == null || day !in days) day = days.keys.firstOrNull()
     }
@@ -154,7 +160,7 @@ fun RecordingsCard(reloadKey: Int, actions: Actions) {
             }
         }
 
-        selected?.let { sel ->
+        selected?.let { sel -> Column(Modifier.bringIntoViewRequester(playerView)) {
             if (sel.isVideo) RecordingPlayer(sel, low, onPosition = { playhead = it }, onEnded = {
                 // automaticky další záznam téhož dne
                 dayItems.firstOrNull { it.isVideo && it.startMs > sel.startMs }?.let { selected = it }
@@ -176,7 +182,7 @@ fun RecordingsCard(reloadKey: Int, actions: Actions) {
                     } } }) { Icon(Icons.Default.Delete, "Smazat") }
                 IconButton(onClick = { next?.let { selected = it } }, enabled = next != null) { Icon(Icons.Default.SkipNext, "Další") }
             }
-        }
+        } }
 
         // Seznam jen pro vybraný den: posledních 5, další po klepnutí na „Zobrazit více“.
         val videos = dayItems.filter { it.isVideo }.reversed()
@@ -190,7 +196,7 @@ fun RecordingsCard(reloadKey: Int, actions: Actions) {
             val thumb = if (it0.isVideo) CamFiles.snapshotFor(it0, dayItems.filter { s -> !s.isVideo }) else it0
             ListRow("${it0.startMs.local().format(HM)} · ${it0.kind.label}",
                 if (it0.isVideo) "${it0.durationMs / 1000} s · ${it0.sizeStr}" else it0.sizeStr,
-                if (it0.isVideo) Icons.Default.PlayCircle else Icons.Default.Image, onClick = { selected = it0 },
+                if (it0.isVideo) Icons.Default.PlayCircle else Icons.Default.Image, onClick = { selected = it0; showReq++ },
                 leading = thumb?.let { t -> { ServerImage(g.api.downloadPath(t.path, true), Modifier.size(64.dp, 48.dp).clip(MaterialTheme.shapes.small), contentScale = ContentScale.Crop) } }) {
                 if (it0 == selected) Icon(Icons.Default.GraphicEq, "Přehrává se", tint = MaterialTheme.colorScheme.primary)
             }
