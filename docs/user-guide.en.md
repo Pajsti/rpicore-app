@@ -44,7 +44,6 @@ pulse timing and the feeding history.
   - Tap a stretch to play the clip inside the app. Double-tap or pinch the video to zoom up to 8×.
   - **Ukázat pohyb** (show motion) under the video marks the places that move in the picture, and the moments
     on the slider. Only the app draws it, the file stays as it is. It uses the current zones and sensitivity.
-    A light switched on or a jump of the automatic exposure doesn't count as motion.
   - The 2 previous and 2 next clips download in the background, so switching is instant.
   - Downloaded clips are only temporary: they are deleted about 15 minutes after you leave the app and never take
     more than 150 MB.

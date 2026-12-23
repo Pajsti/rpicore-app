@@ -418,9 +418,9 @@ private fun RecordingPlayer(item: CamItem, low: Boolean, onPosition: (Long?) -> 
         moves.clear(); searched = 0f
         if (!showMotion || (cam.data == null && cam.error == null)) return@LaunchedEffect
         withContext(Dispatchers.Default) {
-            findMotion(clip, Zone.parse(cam.data?.get("zones")), cam.data?.get("sensitivity").double ?: 25.0) { i, found ->
+            findMotion(clip, Zone.parse(cam.data?.get("zones")), cam.data?.get("sensitivity").double ?: 25.0) { i, m ->
                 ensureActive()
-                moves.putAll(found)
+                if (m != null) moves[i] = m
                 searched = i.toFloat() / clip.size
             }
         }

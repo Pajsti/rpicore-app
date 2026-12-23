@@ -39,7 +39,6 @@ a historie krmení.
     video až 8×.
   - **Ukázat pohyb** pod videem vyznačí v obraze místa, kde se něco hýbe, a na posuvníku chvíle, kdy se to
     stalo. Kreslí to jen aplikace, soubor se nemění. Počítá se podle současných oblastí a citlivosti detekce.
-    Rozsvícené světlo nebo skok automatické expozice se za pohyb nepočítá.
   - Na pozadí se stahují 2 předchozí a 2 další klipy, takže přepnutí je hned.
   - Stažené klipy jsou jen dočasné: smažou se asi 15 minut po odchodu z aplikace a nezaberou víc než 150 MB.
 - **Log pohybu** ukazuje posledních 5 událostí; **Zobrazit více** načte další.
