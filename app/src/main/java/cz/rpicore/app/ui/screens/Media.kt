@@ -1,5 +1,6 @@
 package cz.rpicore.app.ui.screens
 
+import cz.rpicore.app.ui.i18n.Icon
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -188,7 +189,7 @@ private fun VolumeRow(icon: androidx.compose.ui.graphics.vector.ImageVector, lab
         Icon(icon, null, Modifier.size(20.dp))
         Text(label, Modifier.padding(horizontal = 8.dp).width(92.dp), style = MaterialTheme.typography.bodyMedium)
         Slider(value, onChange, Modifier.weight(1f), enabled = enabled, valueRange = 0f..100f, onValueChangeFinished = onDone)
-        Text(if (enabled) "${value.toInt()} %" else "—", Modifier.width(48.dp), style = MaterialTheme.typography.labelLarge)
+        Text(if (enabled) "${value.toInt()} %" else "—", Modifier.padding(start = 8.dp).width(48.dp), style = MaterialTheme.typography.labelLarge)
     }
 }
 
@@ -359,7 +360,7 @@ private fun RadioCard(cfg: JsonObject?, running: Boolean, actions: Actions, relo
                 val add = { actions.run("radd", "Stanice přidána", onDone = { n = ""; u = ""; reload() }) { g.api.media("add_radio", nn, uu, cls = IDEM) } }
                 if (isDash(uu)) confirm.ask("Přidat DASH stream?", "Tohle je DASH stream (.mpd). Na Raspberry Pi Zero se nestíhá dekódovat a po chvíli přestane hrát. Použij radši přímý MP3/AAC stream.", danger = false) { add() }
                 else add()
-            }) { Icon(Icons.Default.Add, null); Text("Přidat stanici") }
+            }) { Icon(Icons.Default.Add, null); cz.rpicore.app.ui.components.Gap(); Text("Přidat stanici") }
         }
     }
     confirm.Dialog()

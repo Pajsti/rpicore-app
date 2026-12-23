@@ -54,7 +54,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
-import okio.Buffer
+import okio.buffer
+import okio.source
 import java.io.InputStream
 import kotlin.coroutines.coroutineContext
 
@@ -226,14 +227,15 @@ fun ClipScreen() {
         if (!direct) { status = "Klip jde přehrát jen přes Wi-Fi hodinek"; return@LaunchedEffect }
         if (clip.size > 25L * 1024 * 1024) { status = "Klip je moc velký (${clip.sizeStr})"; return@LaunchedEffect }
         if (!g.clips.has(clip.path, clip.size)) status = "Stahuji ${clip.sizeStr}…"
-        val bytes = try { g.clips.load(clip.path, clip.size) { g.client.bytes(g.api.downloadPath(clip.path, true)) } } catch (e: CancellationException) { throw e } catch (e: Exception) {
+        val file = try { g.clips.load(clip.path, clip.size) { g.client.download(g.api.downloadPath(clip.path, true), it) } } catch (e: CancellationException) { throw e } catch (e: Exception) {
             status = "Klip nejde stáhnout"; return@LaunchedEffect
         }
         status = null
         // Časy snímků jako v telefonu: staré klipy mají video „zrychlené“ (fps při muxu ≠ skutečné) → přepočet na délku klipu.
         val frames = withContext(Dispatchers.Default) {
-            val r = MkvMjpegReader(Buffer().write(bytes))
-            val list = generateSequence { runCatching { r.next() }.getOrNull() }.toList()
+            val src = file.source().buffer()
+            val r = MkvMjpegReader(src)
+            val list = src.use { generateSequence { runCatching { r.next() }.getOrNull() }.toList() }
             val span = list.lastOrNull()?.timeMs ?: 0
             val dur = (r.durationMs ?: 0).let { if (it > 0) it else clip.durationMs }
             val avg = if (list.size > 1) span / (list.size - 1) else 0

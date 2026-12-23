@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.VideocamOff
-import androidx.compose.material3.Icon
+import cz.rpicore.app.ui.i18n.Icon
 import androidx.compose.material3.MaterialTheme
 import cz.rpicore.app.ui.i18n.Text
 import androidx.compose.runtime.Composable
@@ -27,6 +27,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -54,7 +56,7 @@ import kotlin.coroutines.coroutineContext
 
 // ---------- formátování (jako fmt/dur/fmtWhen/mmss ve WebUI)
 
-fun fmt(v: Double?, d: Int, unit: String) = v?.let { String.format(java.util.Locale.forLanguageTag("cs"), "%.${d}f", it) + unit } ?: "—"
+fun fmt(v: Double?, d: Int, unit: String) = v?.let { String.format(cz.rpicore.app.core.i18n.I18n.locale, "%.${d}f", it) + unit } ?: "—"
 
 fun dur(s: Long?): String {
     if (s == null) return "—"
@@ -130,17 +132,25 @@ fun CamMessage(text: String) = Column(Modifier.padding(16.dp), horizontalAlignme
  * takže nezáleží na hlavičkách částí. Stream běží jen při viditelné obrazovce; po chybě se po 3 s obnoví.
  */
 @Composable
-fun MjpegView(path: String, modifier: Modifier = Modifier, onError: (String?) -> Unit = {}) {
+fun MjpegView(path: String, modifier: Modifier = Modifier, active: Boolean = true, onError: (String?) -> Unit = {}) {
     val g = LocalGraph.current
     var img by remember { mutableStateOf<ImageBitmap?>(null) }
     var err by remember { mutableStateOf<String?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(path) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+    // Když obraz není vidět (odrolovaný, nebo je místo něj celá obrazovka), stream se po chvilce vypne.
+    var onScreen by remember { mutableStateOf(true) }
+    var run by remember { mutableStateOf(true) }
+    LaunchedEffect(onScreen && active) {
+        val want = onScreen && active
+        if (!want) delay(1_500)
+        run = want
+    }
+    LaunchedEffect(path, run) {
+        if (run) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (isActive) {
                 try {
                     withContext(Dispatchers.IO) {
-                        g.client.openStream("$path?t=${System.currentTimeMillis()}", readTimeoutMs = 15_000).use { r ->
+                        g.client.openStream("$path${if ('?' in path) '&' else '?'}t=${System.currentTimeMillis()}", readTimeoutMs = 15_000).use { r ->
                             val input = r.body.byteStream()
                             readJpegFrames(input) { bytes ->
                                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { img = it.asImageBitmap(); if (err != null) { err = null; onError(null) } }
@@ -153,7 +163,7 @@ fun MjpegView(path: String, modifier: Modifier = Modifier, onError: (String?) ->
             }
         }
     }
-    Box(modifier.background(androidx.compose.ui.graphics.Color.Black), contentAlignment = Alignment.Center) {
+    Box(modifier.onGloballyPositioned { onScreen = !it.boundsInWindow().isEmpty }.background(androidx.compose.ui.graphics.Color.Black), contentAlignment = Alignment.Center) {
         val i = img
         if (i != null) Image(i, "Živý obraz z kamery", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         else if (err != null) CamMessage(err!!) else androidx.compose.material3.CircularProgressIndicator(Modifier.size(28.dp))

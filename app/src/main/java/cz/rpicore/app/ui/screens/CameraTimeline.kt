@@ -1,5 +1,6 @@
 package cz.rpicore.app.ui.screens
 
+import cz.rpicore.app.ui.i18n.Icon
 import android.graphics.BitmapFactory
 import androidx.annotation.OptIn
 import androidx.compose.foundation.Canvas
@@ -43,11 +44,14 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.ByteArrayDataSource
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.FileDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.source.SilenceMediaSource
+import cz.rpicore.app.*
 import cz.rpicore.app.core.json.*
-import cz.rpicore.app.core.media.MkvMjpegReader
+import cz.rpicore.app.core.media.ClipFile
 import cz.rpicore.app.core.model.CamFiles
 import cz.rpicore.app.core.model.CamItem
 import cz.rpicore.app.ui.*
@@ -59,7 +63,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okio.Buffer
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -130,24 +133,29 @@ fun RecordingsCard(reloadKey: Int, actions: Actions) {
         var playhead by remember { mutableStateOf<Long?>(null) }
         DayTimeline(day ?: LocalDate.now(), dayItems, selected, playhead, zoomReq) { selected = it }
 
-        // Na Wi-Fi přednačíst předchozí a další záznam (až když je stažený ten vybraný) → plynulé přepínání.
+        // Přednačíst 2 předchozí a 2 další záznamy (až když je stažený ten vybraný) → plynulé přepínání.
+        // Na mobilních datech podle nastavení pod obrazem kamery.
         val net by g.endpoints.state.collectAsStateWithLifecycle()
-        LaunchedEffect(selected, net.net.hasLan) {
+        val st by g.settings.flow.collectAsStateWithLifecycle()
+        val low = net.net.mobile && st.mobileSaver
+        val preload = if (net.net.mobile) st.mobilePreload else net.net.hasLan
+        LaunchedEffect(selected, low, preload) {
             val sel = selected?.takeIf { it.isVideo } ?: return@LaunchedEffect
-            if (!net.net.hasLan) return@LaunchedEffect
+            if (!preload) return@LaunchedEffect
             val vids = dayItems.filter { it.isVideo }
             val i = vids.indexOf(sel)
             if (i < 0) return@LaunchedEffect
-            while (!g.clips.has(sel.path, sel.size)) delay(500)
+            while (!g.hasClip(sel, low)) delay(500)
             for (n in listOfNotNull(vids.getOrNull(i + 1), vids.getOrNull(i - 1), vids.getOrNull(i + 2), vids.getOrNull(i - 2))) {
-                if (n.size !in 1..MAX_PRELOAD || g.clips.has(n.path, n.size)) continue
-                runCatching { g.clips.load(n.path, n.size) { g.client.bytes(g.api.downloadPath(n.path, true)) } }
-                    .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                if (n.size !in 1..MAX_PRELOAD || g.hasClip(n, low)) continue
+                val job = g.scope.launch { runCatching { g.loadClip(n, low) } }
+                // přepnutí právě na tenhle záznam stahování nepřeruší, přehrávač si na něj počká
+                try { job.join() } finally { if (selected != n) job.cancel() }
             }
         }
 
         selected?.let { sel ->
-            if (sel.isVideo) RecordingPlayer(sel, onPosition = { playhead = it }, onEnded = {
+            if (sel.isVideo) RecordingPlayer(sel, low, onPosition = { playhead = it }, onEnded = {
                 // automaticky další záznam téhož dne
                 dayItems.firstOrNull { it.isVideo && it.startMs > sel.startMs }?.let { selected = it }
             })
@@ -321,30 +329,29 @@ private fun DayTimeline(day: LocalDate, items: List<CamItem>, selected: CamItem?
 }
 
 private fun fmtSpan(ms: Long): String = when {
-    ms >= 3_600_000L -> "%.1f h".format(Locale.forLanguageTag("cs"), ms / 3_600_000.0).replace(",0 h", " h")
+    ms >= 3_600_000L -> "%.1f h".format(cz.rpicore.app.core.i18n.I18n.locale, ms / 3_600_000.0).replace(Regex("[.,]0 h"), " h")
     else -> "${ms / 60_000} min"
 }
 
 /**
  * Přehrání záznamu rovnou v appce: kamera ukládá MJPEG v MKV, který Android neumí dekódovat → snímky
- * dekóduje [MkvMjpegReader] + BitmapFactory, zvuk (MP3 stopa) a hodiny dává ExoPlayer.
- * Soubor se načte jen do paměti (nic se neukládá do telefonu).
+ * najde [ClipFile] a dekóduje BitmapFactory, zvuk (MP3 stopa) a hodiny dává ExoPlayer.
+ * Záznam leží jen v dočasných souborech aplikace a brzy se sám smaže ([ClipCleanup]).
  */
 @OptIn(UnstableApi::class)
 @Composable
-private fun RecordingPlayer(item: CamItem, onPosition: (Long?) -> Unit, onEnded: () -> Unit) {
+private fun RecordingPlayer(item: CamItem, low: Boolean, onPosition: (Long?) -> Unit, onEnded: () -> Unit) {
     val g = LocalGraph.current
     val ctx = LocalContext.current
-    var bytes by remember(item.path) { mutableStateOf<ByteArray?>(null) }
+    var opened by remember(item.path) { mutableStateOf<ClipFile?>(null) }
     var error by remember(item.path) { mutableStateOf<String?>(null) }
     var allowBig by remember(item.path) { mutableStateOf(item.size in 1..MAX_INLINE) }
     LaunchedEffect(item.path, allowBig) {
         if (!allowBig) return@LaunchedEffect
-        runCatching { g.clips.load(item.path, item.size) { g.client.bytes(g.api.downloadPath(item.path, true)) } }
-            .onSuccess { bytes = it }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; error = it.message ?: "Chyba" }
+        runCatching { val f = g.loadClip(item, low, orFull = true); withContext(Dispatchers.IO) { ClipFile(f) } }
+            .onSuccess { opened = it }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; error = it.message ?: "Chyba" }
     }
-    // Stažený klip zůstane v cache hodinu od odchodu (pak ho úklid smaže).
-    DisposableEffect(item.path) { onDispose { g.clips.touch(item.path, item.size); g.scope.launch(Dispatchers.IO) { g.clips.prune() } } }
+    DisposableEffect(item.path) { onDispose { opened?.close(); g.leaveClip(item) } }
     val box = Modifier.fillMaxWidth().aspectRatio(4 / 3f).clip(MaterialTheme.shapes.medium).background(Color.Black)
     when {
         error != null -> { Box(box, contentAlignment = Alignment.Center) { CamMessage("Záznam nejde načíst: $error") }; return }
@@ -353,26 +360,17 @@ private fun RecordingPlayer(item: CamItem, onPosition: (Long?) -> Unit, onEnded:
                 CamMessage("Velký záznam (${item.sizeStr})")
                 Button(onClick = { allowBig = true }) { Text("Načíst a přehrát") }
             } }; return }
-        bytes == null -> { Box(box, contentAlignment = Alignment.Center) { CircularProgressIndicator() }; return }
+        opened == null -> { Box(box, contentAlignment = Alignment.Center) { CircularProgressIndicator() }; return }
     }
-    val data = bytes!!
-    // Snímky + oprava časů: staré klipy mají video „zrychlené“ (fps při muxu ≠ skutečné), délka zvuku je správně.
-    val r = remember(data) { MkvMjpegReader(Buffer().write(data), keepAudio = true) }
-    val frames = remember(r) {
-        val list = generateSequence { runCatching { r.next() }.getOrNull() }.toList()
-        val span = list.lastOrNull()?.timeMs ?: 0
-        val dur = r.durationMs ?: 0
-        val avg = if (list.size > 1) span / (list.size - 1) else 0
-        val scale = if (dur > 0 && span > 0 && span + avg < dur * 0.9) dur.toDouble() / (span + avg) else 1.0
-        list.map { (it.timeMs * scale).toLong() to it.jpeg }
-    }
-    val player = remember(data) {
+    val clip = opened!!
+    val player = remember(clip) {
         ExoPlayer.Builder(ctx).build().apply {
             // Celé MKV ExoPlayer přetáčet neumí (vždy skočí na začátek), samotné MP3 nebo ticho ano.
-            val sound = if (r.otherAudio) data else r.audio.readByteArray()
-            val ds = androidx.media3.datasource.DataSource.Factory { ByteArrayDataSource(sound) }
-            setMediaSource(if (sound.isNotEmpty()) ProgressiveMediaSource.Factory(ds).createMediaSource(MediaItem.fromUri("rpicore://${item.name}"))
-                else SilenceMediaSource.Factory().setDurationUs((r.durationMs ?: frames.lastOrNull()?.first ?: 0L).coerceAtLeast(1) * 1000).createMediaSource())
+            setMediaSource(when {
+                clip.otherAudio -> ProgressiveMediaSource.Factory(FileDataSource.Factory()).createMediaSource(MediaItem.fromUri(android.net.Uri.fromFile(clip.file)))
+                clip.audio.isNotEmpty() -> ProgressiveMediaSource.Factory(DataSource.Factory { ByteArrayDataSource(clip.audio) }).createMediaSource(MediaItem.fromUri("rpicore://${item.name}"))
+                else -> SilenceMediaSource.Factory().setDurationUs(clip.durationMs.coerceAtLeast(1) * 1000).createMediaSource()
+            })
             prepare(); playWhenReady = true
         }
     }
@@ -390,17 +388,16 @@ private fun RecordingPlayer(item: CamItem, onPosition: (Long?) -> Unit, onEnded:
         onDispose { player.removeListener(l); player.release(); onPosition(null) }
     }
     // Vykreslování podle hodin ExoPlayeru.
-    LaunchedEffect(player, frames) {
+    LaunchedEffect(player) {
         var shown = -1
         while (isActive) {
             pos = player.currentPosition
             if (player.duration > 0) dur = player.duration
             onPosition(item.startMs + pos)
-            val idx = frames.binarySearchBy(pos) { it.first }.let { if (it >= 0) it else (-it - 2).coerceAtLeast(0) }
-            if (idx != shown && idx < frames.size) {
+            val idx = clip.times.binarySearch(pos).let { if (it >= 0) it else (-it - 2).coerceAtLeast(0) }
+            if (idx != shown && idx < clip.size) {
                 shown = idx
-                val jpeg = frames[idx].second
-                withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)?.asImageBitmap() }?.let { img = it; frame = idx }
+                withContext(Dispatchers.IO) { clip.jpeg(idx)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }?.asImageBitmap() }?.let { img = it; frame = idx }
             }
             delay(20)
         }
@@ -415,18 +412,18 @@ private fun RecordingPlayer(item: CamItem, onPosition: (Long?) -> Unit, onEnded:
         moves.clear(); searched = 0f
         if (!showMotion || (cam.data == null && cam.error == null)) return@LaunchedEffect
         withContext(Dispatchers.Default) {
-            findMotion(frames, Zone.parse(cam.data?.get("zones")), cam.data?.get("sensitivity").double ?: 25.0) { i, m ->
+            findMotion(clip, Zone.parse(cam.data?.get("zones")), cam.data?.get("sensitivity").double ?: 25.0) { i, found ->
                 ensureActive()
-                if (m != null) moves[i] = m
-                searched = i.toFloat() / frames.size
+                moves.putAll(found)
+                searched = i.toFloat() / clip.size
             }
         }
         searched = 1f
     }
-    // I pohyb v jediném snímku zůstane chvíli vidět.
+    // Zvýraznění po posledním pohybu chvíli zůstane, ať neproblikává.
     val motion by remember(player) { derivedStateOf {
-        val since = (frames.getOrNull(frame)?.first ?: 0L) - MOTION_HOLD_MS
-        (frame downTo 0).asSequence().takeWhile { it < frames.size && frames[it].first >= since }.firstNotNullOfOrNull { moves[it] }
+        val since = (clip.times.getOrNull(frame) ?: 0L) - MOTION_HOLD_MS
+        (frame downTo 0).asSequence().takeWhile { it < clip.size && clip.times[it] >= since }.firstNotNullOfOrNull { moves[it] }
     } }
     // Zoom obrazu: roztažení prsty (až 8×), posun tažením, dvojklep = přiblížit / zpět.
     var zScale by remember(player) { mutableFloatStateOf(1f) }
@@ -481,7 +478,7 @@ private fun RecordingPlayer(item: CamItem, onPosition: (Long?) -> Unit, onEnded:
             if (showMotion) Canvas(Modifier.fillMaxWidth().height(5.dp)) {
                 val w = 3.dp.toPx()
                 moves.keys.forEach { i ->
-                    val x = frames[i].first.toFloat() / dur.coerceAtLeast(1) * size.width
+                    val x = clip.times[i].toFloat() / dur.coerceAtLeast(1) * size.width
                     drawRect(MotionColor, Offset((x - w / 2).coerceIn(0f, size.width - w), 0f), Size(w, size.height))
                 }
             }
@@ -502,5 +499,5 @@ private fun RecordingPlayer(item: CamItem, onPosition: (Long?) -> Unit, onEnded:
 
 private const val MAX_INLINE = 60L * 1024 * 1024
 private const val MOTION_HOLD_MS = 700L
-/** Přednačítají se jen menší klipy (na Wi-Fi). */
+/** Přednačítají se jen menší klipy (velikost v původní kvalitě). */
 private const val MAX_PRELOAD = 30L * 1024 * 1024

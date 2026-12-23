@@ -1,5 +1,6 @@
 package cz.rpicore.app.ui.screens
 
+import cz.rpicore.app.ui.i18n.Icon
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -71,7 +72,7 @@ fun DevScreen() = ConfigModulePage("dev") { cfg, running, actions, reload ->
                     actions.run("run:$s", refresh = false, onDone = { r -> val o = (r as? JsonElement).obj
                         out = s to (o?.get("stdout").str.orEmpty() + (o?.get("stderr").str?.takeIf { it.isNotBlank() }?.let { "\n--- stderr ---\n$it" } ?: "") +
                             "\n\nexit ${o?.get("exit_code").str} · ${o?.get("duration_ms").str} ms") }) { g.api.call("dev", "run_script", s, cls = UNSAFE_, timeoutMs = 120_000) }
-                } }) { Icon(Icons.Default.PlayArrow, null); Text("Spustit") }
+                } }) { Icon(Icons.Default.PlayArrow, null); cz.rpicore.app.ui.components.Gap(); Text("Spustit") }
             }
         }
     }
@@ -92,7 +93,7 @@ fun DevScreen() = ConfigModulePage("dev") { cfg, running, actions, reload ->
         Field("Název", pn, { pn = it }); Field("Příkaz", pc, { pc = it }, mono = true)
         Button(enabled = running, onClick = { confirm.ask("Spustit proces?", pc, danger = false) {
             actions.run("start", "Proces spuštěn", onDone = { procs.reload() }) { g.api.call("dev", "start_process", pn, pc, cls = UNSAFE_) } } }) {
-            Icon(Icons.Default.PlayArrow, null); Text("Spustit proces") }
+            Icon(Icons.Default.PlayArrow, null); cz.rpicore.app.ui.components.Gap(); Text("Spustit proces") }
     }
     confirm.Dialog()
     out?.let { (t, x) -> OutputDialog(t, x, { out = null }) }
@@ -101,6 +102,8 @@ fun DevScreen() = ConfigModulePage("dev") { cfg, running, actions, reload ->
 // ---------------------------------------------------------------- Monitor (utility)
 
 @OptIn(ExperimentalLayoutApi::class)
+private fun gb(mb: Double?) = if ((mb ?: 0.0) >= 1000) fmt(mb!! / 1000, 1, " GB") else fmt(mb, 0, " MB")
+
 @Composable
 fun UtilityScreen() {
     StatusLease(4_000)
@@ -110,13 +113,12 @@ fun UtilityScreen() {
     ModuleHeader("utility", s, actions)
     val st = s ?: return
     val x = st.stats
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp), maxItemsInEachRow = 4) {
-        val m = Modifier.weight(1f).widthIn(min = 150.dp)
-        StatTile(Icons.Default.Memory, "CPU", fmt(x.cpuPercent, 0, " %"), "", x.cpuPercent, levelColor(x.cpuPercent, 70.0, 90.0), m)
-        StatTile(Icons.Default.Thermostat, "Teplota", fmt(x.cpuTemp, 1, " °C"), "", x.cpuTemp, levelColor(x.cpuTemp, 65.0, 80.0), m)
-        StatTile(Icons.Default.Dns, "RAM", fmt(x.ramPercent, 0, " %"), "", x.ramPercent, levelColor(x.ramPercent, 75.0, 90.0), m)
-        StatTile(Icons.Default.Wifi, "Síť", fmt(x.netRecvMb, 0, ""), "↓ MB · ↑ ${fmt(x.netSentMb, 0, "")} MB", 0.0, LocalSemantic.current.accent2, m)
-    }
+    TileGrid(listOf(
+        { m -> StatTile(Icons.Default.Memory, "CPU", fmt(x.cpuPercent, 0, " %"), "", x.cpuPercent, levelColor(x.cpuPercent, 70.0, 90.0), m) },
+        { m -> StatTile(Icons.Default.Thermostat, "Teplota", fmt(x.cpuTemp, 1, " °C"), "", x.cpuTemp, levelColor(x.cpuTemp, 65.0, 80.0), m) },
+        { m -> StatTile(Icons.Default.Dns, "RAM", fmt(x.ramPercent, 0, " %"), "", x.ramPercent, levelColor(x.ramPercent, 75.0, 90.0), m) },
+        { m -> StatTile(Icons.Default.Wifi, "Síť od startu", "↓ " + gb(x.netRecvMb), "↑ " + gb(x.netSentMb), null, LocalSemantic.current.accent2, m) },
+    ))
     if (!st.can(Perm.CONFIG)) return
     val running = st.running("utility")
     val cfgL = rememberLoad("cfg") { g.api.config("utility").obj ?: JsonObject(emptyMap()) }
@@ -156,7 +158,7 @@ fun UtilityScreen() {
         Note("Plán: 07:30 denně · */300 každých N sekund · boot po startu")
         Field("Název", n, { n = it }); Field("Plán", sch, { sch = it }, placeholder = "07:30", mono = true); Field("Příkaz", cmd, { cmd = it }, placeholder = "bash ~/zaloha.sh", mono = true)
         Button(enabled = running, onClick = { actions.run("ja", "Úloha přidána", onDone = { jobs.reload(); n = ""; sch = ""; cmd = "" }) { g.api.call("utility", "add_job", n, sch, cmd, cls = UNSAFE_) } }) {
-            Icon(Icons.Default.Add, null); Text("Přidat úlohu") }
+            Icon(Icons.Default.Add, null); cz.rpicore.app.ui.components.Gap(); Text("Přidat úlohu") }
     }
     confirm.Dialog()
 }

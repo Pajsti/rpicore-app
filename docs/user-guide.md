@@ -26,6 +26,10 @@ a historie krmení.
 ### Kamera
 - **Živý obraz**, přepnutí **Doma / Pryč** (Doma = soukromí, kamera neposílá obraz), snímek, uložení
   klipu, nahrávání.
+- **Na mobilních datech** se hned pod obrazem ukáže krátké nastavení, na začátku je obojí zapnuté:
+  - **Šetřit data**: obraz a záznamy v trochu nižší kvalitě, asi čtvrtina dat (potřebuje server z prosince 2026
+    nebo novější).
+  - **Přednačítat záznamy**: předem stáhne 2 předchozí a 2 další záznamy.
 - **Detekce pohybu → Oblasti detekce**: v obraze kamery obtáhni místa, která se mají hlídat, nebo naopak vynechat.
 - **Obraz**: ostření, expozice, jas, kontrast a frekvence sítě (v Evropě 50 Hz).
 - **Časová osa záznamů**: vyber den. Na ose jsou úseky s pohybem a snímky.
@@ -35,9 +39,9 @@ a historie krmení.
     video až 8×.
   - **Ukázat pohyb** pod videem vyznačí v obraze místa, kde se něco hýbe, a na posuvníku chvíle, kdy se to
     stalo. Kreslí to jen aplikace, soubor se nemění. Počítá se podle současných oblastí a citlivosti detekce.
-  - Přehraný klip zůstane v telefonu a smaže se hodinu po zavření. Telefon drží nejvíc 400 MB
-    klipů.
-  - Na Wi-Fi se na pozadí stahují sousední klipy, takže další přehrání začne hned.
+    Rozsvícené světlo nebo skok automatické expozice se za pohyb nepočítá.
+  - Na pozadí se stahují 2 předchozí a 2 další klipy, takže přepnutí je hned.
+  - Stažené klipy jsou jen dočasné: smažou se asi 15 minut po odchodu z aplikace a nezaberou víc než 150 MB.
 - **Log pohybu** ukazuje posledních 5 událostí; **Zobrazit více** načte další.
 
 ### Média

@@ -87,7 +87,7 @@ object Pages {
     private val byModule = all.filter { it.module != null }.associateBy { it.module!! }
 
     fun forModule(name: String) = byModule[name]
-    fun moduleTitle(name: String) = byModule[name]?.title ?: if (name == "webui") "Web UI" else name
+    fun moduleTitle(name: String) = byModule[name]?.title ?: all.firstOrNull { it.route == name }?.title ?: if (name == "webui") "Web UI" else name
     fun moduleIcon(name: String) = byModule[name]?.icon ?: if (name == "webui") Icons.Default.Dns else Icons.Default.Hub
     fun moduleRoute(name: String) = byModule[name]?.route ?: "module/$name"
 

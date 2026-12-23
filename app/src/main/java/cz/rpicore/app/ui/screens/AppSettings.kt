@@ -121,7 +121,7 @@ fun NotificationSettingsScreen() {
     }
     val status by g.server.status.collectAsStateWithLifecycle()
     val mods = status?.let { (it.available + it.modules.keys).toSet().sorted() }.orEmpty()
-    if (mods.isNotEmpty()) SectionCard("Ztlumené moduly", Icons.Default.NotificationsOff) {
+    if (mods.isNotEmpty()) SectionCard("Moduly, které smí upozorňovat", Icons.Default.Notifications) {
         mods.forEach { m -> ToggleRow(Pages.moduleTitle(m), m !in st.mutedModules, { on -> update { it.copy(mutedModules = if (on) it.mutedModules - m else it.mutedModules + m) } }) }
     }
     var pick by remember { mutableStateOf<Boolean?>(null) } // true = od, false = do
@@ -208,10 +208,10 @@ fun AboutScreen() {
     }
     SectionCard("Volitelné funkce serveru", Icons.Default.Extension) {
         val cover = g.media.coverSupported
-        ListRow("Obaly alb MPD (S-2)", when (cover) { true -> "podporováno"; false -> "server nepodporuje – zobrazuje se ikona"; null -> "neověřeno" }, Icons.Default.Album,
+        ListRow("Obaly alb z MPD", when (cover) { true -> "podporováno"; false -> "server nepodporuje – zobrazuje se ikona"; null -> "neověřeno" }, Icons.Default.Album,
             iconTint = if (cover == true) sem.ok else sem.muted)
-        ListRow("Okamžité události (S-1)", "Bez rozšíření serveru appka zjišťuje změny dotazováním stavu.", Icons.Default.Bolt, iconTint = sem.muted)
-        Note("Rozšíření S-1/S-2 lze doplnit do serveru rpicore; appka je pozná automaticky.")
+        ListRow("Okamžité události", "Bez rozšíření serveru appka zjišťuje změny dotazováním stavu.", Icons.Default.Bolt, iconTint = sem.muted)
+        Note("Obojí umí doplnit rozšíření serveru rpicore; aplikace ho pozná sama.")
     }
     SectionCard("Soukromí", Icons.Default.Lock) {
         Text("Heslo a přihlašovací cookie jsou uložené šifrovaně v Android Keystore a nezálohují se. Appka komunikuje jen s tvým serverem (lokálně nebo přes Tailscale) – žádná analytika ani cloud.",

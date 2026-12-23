@@ -65,12 +65,47 @@ class CameraMotionTest {
         assertTrue(MotionMap.boxes(ring, gh).isEmpty())
     }
 
-    /** Jediný odlišný snímek (skok expozice) se nesmí ztratit při žádném fps, porovnává se s obrazem o půl sekundy starším. */
-    @Test fun findsMotionLastingOneFrame() {
-        for ((step, back) in listOf(133L to 4, 33L to 14, 266L to 2, 1000L to 1)) {
-            val scan = MotionScan(MotionMap.mask(emptyList(), gh), gh, 85.0)
-            val hits = (0 until 60).filter { i -> scan.next(i * step, if (i == 20) frame(0, 40) else ref) != null }
-            assertEquals("$step ms", listOf(20, 20 + back), hits)
+    /** Obraz číslo [k]: klidná scéna se šumem, posunutá o [shift], s jasnějším místem od sloupce [block]. */
+    private fun picture(k: Int, shift: Int = 0, block: Int? = null) = IntArray(w * gh) { i ->
+        val v = (ref[i] + shift + noise[(i + k * 97) % (w * gh)]).coerceIn(0, 255)
+        if (block != null && i % w in block until block + 20 && i / w in 8..19) (v + 40).coerceIn(0, 255) else v
+    }
+
+    /** (kdy se pohyb potvrdil, ve kterých snímcích se ukáže) */
+    private fun scan(n: Int, stepMs: Long, sens: Double, frame: (Int) -> IntArray): Pair<List<Int>, Set<Int>> {
+        val s = MotionScan(MotionMap.mask(emptyList(), gh), gh, sens)
+        val shown = mutableSetOf<Int>()
+        val confirmed = (0 until n).filter { k -> s.next(k, k * stepMs, frame(k)).also { shown += it.keys }.isNotEmpty() }
+        return confirmed to shown
+    }
+
+    private fun walk(k: Int) = picture(k, block = 10 + 2 * (k - 20).coerceIn(0, 16))
+
+    /** Stejné scény a výsledky jako `tests/test_motion.py` na serveru (`python tests/test_motion.py reference`). */
+    @Test fun lightIsNotMotionButMovementIs() {
+        val light = mapOf<String, (Int) -> IntArray>(
+            "klid" to { k -> picture(k) },
+            "rozsvícení" to { k -> picture(k, block = if (k >= 20) 24 else null) },
+            "bliknutí" to { k -> picture(k, block = if (k in 20..21) 24 else null) },
+            "expozice" to { k -> picture(k, shift = if (k >= 20) -12 else 0) },
+            "světlo a expozice" to { k -> picture(k, shift = if (k >= 21) 25 else 0, block = if (k >= 20) 24 else null) },
+            "krátký pohyb" to { k -> picture(k, block = 10 + 8 * (k - 20).coerceIn(0, 2)) })
+        for ((name, f) in light) for (sens in listOf(25.0, 75.0, 100.0)) assertEquals("$name $sens", emptyList<Int>(), scan(60, 250, sens, f).first)
+        val (confirmed, shown) = scan(60, 250, 75.0, ::walk)
+        assertEquals((25..37).toList(), confirmed)
+        assertEquals("zvýrazní se i začátek pohybu", (21..37).toSet(), shown)
+        assertEquals((25..37).toList(), scan(60, 250, 100.0, ::walk).first)
+        assertEquals(emptyList<Int>(), scan(60, 250, 25.0, ::walk).first)
+    }
+
+    /** Záznam má víc snímků za sekundu, než kolikrát se Pi podívá; výsledek na tom nesmí záviset. */
+    @Test fun frameRateDoesNotMatter() {
+        for (step in listOf(33L, 66L, 125L)) {
+            val per = (250 / step).toInt()
+            assertEquals("$step ms", emptyList<Int>(), scan(60 * per, step, 85.0) { picture(it, block = if (it >= 20 * per) 24 else null) }.first)
+            val (_, shown) = scan(60 * per, step, 85.0) { picture(it, block = 10 + 2 * (it / per - 20).coerceIn(0, 16)) }
+            assertTrue("$step ms", shown.min() / per in 20..22 && shown.max() / per in 36..38)
+            assertTrue("zvýraznění bez děr", shown.size > (shown.max() - shown.min()) * 0.9)
         }
     }
 

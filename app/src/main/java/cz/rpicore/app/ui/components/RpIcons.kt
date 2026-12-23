@@ -1,5 +1,6 @@
 package cz.rpicore.app.ui.components
 
+import cz.rpicore.app.ui.i18n.Icon
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap

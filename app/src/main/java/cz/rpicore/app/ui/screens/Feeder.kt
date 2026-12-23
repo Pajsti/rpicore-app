@@ -1,5 +1,6 @@
 package cz.rpicore.app.ui.screens
 
+import cz.rpicore.app.ui.i18n.Icon
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -112,24 +113,25 @@ private fun ScheduleCard(st: FeederState?, cfg: kotlinx.serialization.json.JsonO
         }
         if (mode == "daily") {
             TimeChips(times)
-            OutlinedButton(onClick = { picker = { t -> if (t !in times) { times.add(t); times.sort() } } }) { Icon(Icons.Default.Add, null); Text("Přidat čas") }
+            OutlinedButton(onClick = { picker = { t -> if (t !in times) { times.add(t); times.sort() } } }) { Icon(Icons.Default.Add, null); cz.rpicore.app.ui.components.Gap(); Text("Přidat čas") }
         } else {
             Note("Každý den cyklu má vlastní časy. Po posledním dni se začíná znovu dnem 1. Prázdný den = bez krmení.")
             days.forEachIndexed { i, d ->
-                Row(verticalAlignment = Alignment.Top) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     val today = st?.cycleDay == i && !restart
-                    Text("Den ${i + 1}", Modifier.width(56.dp).padding(top = 6.dp), fontWeight = FontWeight.Bold,
+                    Text("Den ${i + 1}", Modifier.width(56.dp), fontWeight = FontWeight.Bold,
                         color = if (today) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-                    Column(Modifier.weight(1f)) {
-                        TimeChips(d, empty = "bez krmení")
-                        if (today) Badge("dnes")
-                        TextButton(onClick = { picker = { t -> if (t !in d) { d.add(t); d.sort() } } }) { Icon(Icons.Default.Add, null); Text("Čas") }
+                    Box(Modifier.weight(1f)) {
+                        TimeChips(d, empty = "bez krmení") {
+                            TextButton(onClick = { picker = { t -> if (t !in d) { d.add(t); d.sort() } } }) { Icon(Icons.Default.Add, null); cz.rpicore.app.ui.components.Gap(); Text("Čas") }
+                            if (today) Badge("dnes")
+                        }
                     }
                     if (days.size > 1) SmallIconButton(Icons.Default.Delete, "Odebrat den", { days.removeAt(i) })
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(onClick = { if (days.size >= 31) actions.toast("Maximálně 31 dní") else days.add(mutableStateListOf()) }) { Icon(Icons.Default.Add, null); Text("Přidat den") }
+                OutlinedButton(onClick = { if (days.size >= 31) actions.toast("Maximálně 31 dní") else days.add(mutableStateListOf()) }) { Icon(Icons.Default.Add, null); cz.rpicore.app.ui.components.Gap(); Text("Přidat den") }
                 Spacer(Modifier.width(8.dp))
                 Checkbox(restart, { restart = it }); Text("Dnešek jako den 1", style = MaterialTheme.typography.bodySmall)
             }
@@ -147,13 +149,14 @@ private fun ScheduleCard(st: FeederState?, cfg: kotlinx.serialization.json.JsonO
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TimeChips(list: SnapshotStateList<String>, empty: String = "Žádné časy – krmí se jen ručně.") {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+private fun TimeChips(list: SnapshotStateList<String>, empty: String = "Žádné časy – krmí se jen ručně.", after: @Composable () -> Unit = {}) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
         if (list.isEmpty()) Text(empty, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         list.toList().forEach { t ->
             InputChip(selected = false, onClick = { list.remove(t) }, label = { Text(t) },
                 trailingIcon = { Icon(Icons.Default.Close, "Odebrat $t", Modifier.size(16.dp)) })
         }
+        after()
     }
 }
 
@@ -213,7 +216,7 @@ private fun HardwareCard(st: FeederState?, cfg: kotlinx.serialization.json.JsonO
                 confirm.ask("Otestovat relé?", "Sepne relé na 0,5 s – krmítko může vysypat trochu krmiva.") {
                     actions.run("relay", "Relé otestováno") { g.api.testRelay(500) }
                 }
-            }) { Icon(Icons.Default.Bolt, null); Text("Test relé (0,5 s)") }
+            }) { Icon(Icons.Default.Bolt, null); cz.rpicore.app.ui.components.Gap(); Text("Test relé (0,5 s)") }
         }
     }
     confirm.Dialog()

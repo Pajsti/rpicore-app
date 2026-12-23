@@ -9,6 +9,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import okhttp3.mockwebserver.SocketPolicy
+import okio.Buffer
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -29,6 +30,7 @@ class RpiClientTest {
     private var calls = 0
     private val goodPassword = "spravne"
     private var actionPolicy: SocketPolicy? = null
+    private val clip = ByteArray(300_000) { (it * 7).toByte() }
 
     @Before fun setUp() {
         server.dispatcher = object : Dispatcher() {
@@ -42,6 +44,16 @@ class RpiClientTest {
                     "/api/status" -> if (authed) MockResponse().setBody("""{"modules":{},"host":{"hostname":"pi"}}""") else MockResponse().setResponseCode(401)
                     "/api/call" -> { calls++
                         actionPolicy?.let { MockResponse().setSocketPolicy(it) } ?: MockResponse().setBody("""{"ok":true,"result":1}""") }
+                    "/clip/full" -> { calls++; MockResponse().setBody(Buffer().write(clip)) }
+                    // menší kvalita: délka předem není, spojení se na konci zavře
+                    "/clip/low", "/clip/cut" -> { calls++
+                        MockResponse().setBody(Buffer().write(clip).apply { if (request.path == "/clip/low") write(RpiClient.CLIP_END) })
+                            .removeHeader("Content-Length").setSocketPolicy(SocketPolicy.DISCONNECT_AT_END) }
+                    "/clip/slow" -> { calls++; MockResponse().setBody(Buffer().write(clip)).throttleBody(20_000, 100, TimeUnit.MILLISECONDS) }
+                    "/clip/error" -> MockResponse().setBody("""{"ok":false,"error":"Soubor nenalezen"}""").addHeader("Content-Type", "application/json")
+                    "/api/cut" -> { calls++ // první odpověď se přeruší v půlce
+                        MockResponse().setBody("""{"ok":true,"text":"${"x".repeat(50_000)}"}""")
+                            .setSocketPolicy(if (calls == 1) SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY else SocketPolicy.KEEP_OPEN) }
                     "/api/locked" -> MockResponse().setResponseCode(429)
                     else -> MockResponse().setResponseCode(404)
                 }
@@ -67,6 +79,20 @@ class RpiClientTest {
         assertEquals("cookie se znovu použije", 1, logins)
     }
 
+    @Test fun downloadsToDiskAndKnowsWhenSomethingIsMissing() = runBlocking {
+        val f = java.io.File.createTempFile("clip", null).apply { deleteOnExit() }
+        client.download("/clip/full", f); assertArrayEquals(clip, f.readBytes())
+        client.download("/clip/low", f); assertArrayEquals(clip + RpiClient.CLIP_END, f.readBytes())
+        calls = 0
+        try { client.download("/clip/cut", f); fail() } catch (e: RpiError.Timeout) { }
+        assertEquals("uříznuté stahování se zkusí znovu", RequestClass.MAX_ATTEMPTS, calls)
+        try { client.download("/clip/error", f); fail() } catch (e: RpiError) { }
+        // zrušení (přepnutí na jiný záznam) skončí hned, ne až po stažení zbytku (1,5 s)
+        val job = launch(Dispatchers.Default) { client.download("/clip/slow", f) }
+        delay(400); val t = System.nanoTime(); job.cancelAndJoin()
+        assertTrue((System.nanoTime() - t) / 1_000_000 < 500)
+    }
+
     @Test fun badPasswordDoesNotLoop() = runBlocking {
         secrets.password = "spatne"
         try { client.get("/api/status"); fail() } catch (e: RpiError.InvalidPassword) { }
@@ -86,6 +112,14 @@ class RpiClientTest {
         actionPolicy = SocketPolicy.NO_RESPONSE
         try { client.call("fishfeeder", "get_state"); fail() } catch (e: RpiError.Timeout) { }
         assertEquals(RequestClass.MAX_ATTEMPTS, calls)
+    }
+
+    @Test fun answerCutInTheMiddleIsRetriedOnlyForReads() = runBlocking {
+        assertTrue(client.bytes("/api/cut").size > 50_000)
+        assertEquals(2, calls)
+        calls = 0
+        try { client.post("/api/cut", cls = RequestClass.UNSAFE); fail() } catch (e: RpiError.Timeout) { assertTrue(e.sent) }
+        assertEquals(1, calls)
     }
 
     @Test fun everyRequestAsksToCloseConnection() = runBlocking {

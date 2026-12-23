@@ -18,6 +18,8 @@ class MkvMjpegReader(private val src: BufferedSource, private val keepAudio: Boo
     val audio = Buffer()
     /** V souboru je zvuk, který do [audio] dát nejde (jiný formát než MP3). */
     var otherAudio = false; private set
+    /** Čas nejpozdějšího dosud přečteného bloku (obraz i zvuk). */
+    var lastMs = 0L; private set
     private var audioTrack: Long? = null
     private var timecodeScale = 1_000_000L      // ns na jednotku
     private var videoTrack: Long? = null
@@ -26,7 +28,10 @@ class MkvMjpegReader(private val src: BufferedSource, private val keepAudio: Boo
     private var clusterTc = 0L
 
     /** Další snímek videa, nebo null na konci souboru. */
-    fun next(): Frame? {
+    fun next(): Frame? = next { timeMs, size -> Frame(timeMs, src.readByteArray(size)) }
+
+    /** Najde další snímek. [take] dostane jeho čas a délku a musí ho ze zdroje celý přečíst, nebo přeskočit. */
+    fun <T : Any> next(take: (timeMs: Long, size: Long) -> T): T? {
         while (true) {
             val id = readId() ?: return null
             val size = readSize()
@@ -44,7 +49,9 @@ class MkvMjpegReader(private val src: BufferedSource, private val keepAudio: Boo
                     val lacing = src.readByte().toInt() and 0x06      // víc rámců v bloku; ffmpeg to nepoužívá
                     val dataLen = size - tLen - 3
                     if (dataLen < 0) throw EOFException("poškozený blok")
-                    if (track == videoTrack) return Frame((clusterTc + rel) * timecodeScale / 1_000_000, src.readByteArray(dataLen))
+                    val timeMs = (clusterTc + rel) * timecodeScale / 1_000_000
+                    lastMs = maxOf(lastMs, timeMs)
+                    if (track == videoTrack) return take(timeMs, dataLen)
                     if (keepAudio && track == audioTrack && lacing == 0) audio.write(src, dataLen) else src.skip(dataLen)
                 }
                 else -> if (size == UNKNOWN) Unit else src.skip(size)

@@ -47,8 +47,9 @@ class AppGraph(val context: Context) {
         override fun setCookie(hostKey: String, value: String?) = credentials.setCookie(hostKey, value)
     }, baseHttp)
     val api = RpiApi(client)
-    /** Stažené klipy kamery – smažou se hodinu po posledním přehrání. */
-    val clips = cz.rpicore.app.core.media.ClipCache(java.io.File(context.cacheDir, "clips"), maxBytes = 400L * 1024 * 1024)
+    /** Stažené klipy kamery – smažou se čtvrt hodiny po odchodu z aplikace ([ClipCleanup]). */
+    val clips = cz.rpicore.app.core.media.ClipCache(java.io.File(context.cacheDir, "clips"), maxBytes = 150L * 1024 * 1024,
+            ttlMs = ClipCleanup.KEEP_MIN * 60_000)
         .also { c -> scope.launch(Dispatchers.IO) { c.prune() } }
     val server = ServerRepository(client, scope)
     val eventStore = EventStore(context)
@@ -59,6 +60,7 @@ class AppGraph(val context: Context) {
     fun start() {
         endpoints.applySettings(settings.current)
         network.start()
+        androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.addObserver(ClipCleanup(this))
         endpoints.start()
         scope.launch {
             settings.flow.map { Triple(it.localUrl to it.tailscaleUrl, it.localEnabled to it.tailscaleEnabled, it.endpointMode) }

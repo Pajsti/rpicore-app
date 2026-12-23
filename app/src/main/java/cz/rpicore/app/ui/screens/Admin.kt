@@ -1,5 +1,8 @@
 package cz.rpicore.app.ui.screens
 
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import cz.rpicore.app.ui.i18n.Icon
 import android.annotation.SuppressLint
 import android.webkit.CookieManager
 import android.webkit.WebView
@@ -150,7 +153,7 @@ fun SystemScreen() {
         KeyValue("Tvoje IP", st.clientIp, mono = true)
         if (st.can(Perm.CONSOLE)) OutlinedButton(onClick = { actions.run("info", refresh = false, onDone = { r -> out = "Systém" to ((r as? JsonObject)?.get("stdout").str ?: r.resultText()) }) {
             g.api.shell("uptime; echo; df -h / /mnt/* 2>/dev/null; echo; free -h; echo; vcgencmd get_throttled 2>/dev/null; cat /proc/device-tree/model 2>/dev/null; echo; uname -a") } }) {
-            Icon(Icons.Default.Search, null); Text("Podrobnosti") }
+            Icon(Icons.Default.Search, null); cz.rpicore.app.ui.components.Gap(); Text("Podrobnosti") }
     }
     if (st.can(Perm.MODULES)) SectionCard("Ovládání", Icons.Default.PowerSettingsNew) {
         ListRow("Restart RPIcore", "Restartuje službu – appka se po chvíli sama připojí", Icons.Default.RestartAlt, onClick = {
@@ -231,16 +234,16 @@ private fun UsbCard(actions: Actions, confirm: ConfirmState, showOutput: (Pair<S
             else -> Note(text.lines().lastOrNull { it.isNotBlank() } ?: "Neznámý stav", NoteKind.WARN)
         }
         Buttons {
-            OutlinedButton(enabled = !usb.loading, onClick = { usb.reload() }) { Icon(Icons.Default.Refresh, null); Text("Zkontrolovat") }
+            OutlinedButton(enabled = !usb.loading, onClick = { usb.reload() }) { Icon(Icons.Default.Refresh, null); cz.rpicore.app.ui.components.Gap(); Text("Zkontrolovat") }
             if (state == "card_missing") Button(enabled = !actions.isBusy("usb"), onClick = {
                 actions.run("usb", refresh = false, onDone = { r ->
                     actions.toast(if ((r as? JsonObject)?.get("fixed").bool == true) "DAC je zpátky" else "Nepomohlo – zkus přepojit konektor")
                     usb.reload() }) { g.api.system("usb_reset") }
-            }) { Icon(Icons.Default.Build, null); Text("Opravit") }
+            }) { Icon(Icons.Default.Build, null); cz.rpicore.app.ui.components.Gap(); Text("Opravit") }
             if (state == "no_device") Button(enabled = !actions.isBusy("pi"), onClick = {
                 confirm.ask("Restartovat Raspberry Pi?", "Oživí USB port. RPi bude asi minutu nedostupné.") {
                     actions.run("pi", "RPi se restartuje…") { g.api.system("reboot") } }
-            }) { Icon(Icons.Default.RestartAlt, null); Text("Restart RPi") }
+            }) { Icon(Icons.Default.RestartAlt, null); cz.rpicore.app.ui.components.Gap(); Text("Restart RPi") }
             TextButton(enabled = text.isNotBlank(), onClick = { showOutput("USB / DAC" to text) }) { Text("Podrobnosti") }
         }
     }
@@ -302,7 +305,7 @@ private fun MytailCard(actions: Actions, confirm: ConfirmState, showOutput: (Pai
             }, subtitle = item.desc, enabled = state != null && !busy && !res.loading)
         }
         OutlinedButton(onClick = { showOutput("Tailscale (mytail)" to raw.ifBlank { "—" }) }, enabled = raw.isNotBlank()) {
-            Icon(Icons.Default.Search, null); Text("Podrobný stav") }
+            Icon(Icons.Default.Search, null); cz.rpicore.app.ui.components.Gap(); Text("Podrobný stav") }
     }
 }
 
@@ -370,20 +373,28 @@ private fun AclEntry(e: JsonObject, all: List<String>, label: (String) -> String
     var role by remember(ip) { mutableStateOf(e["role"].str ?: "default") }
     val perms = remember(ip) { e["perms"].strings().toMutableStateList() }
     var lbl by remember(ip) { mutableStateOf(e["label"].str.orEmpty()) }
-    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    val saved = e["label"].str.orEmpty()
+    var open by androidx.compose.runtime.saveable.rememberSaveable(ip) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable { open = !open }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(if (me) Icons.Default.Star else Icons.Default.Public, null, tint = if (me) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) { Mono(ip); if (me) { Spacer(Modifier.width(6.dp)); Badge("ty") } }
+                Row(verticalAlignment = Alignment.CenterVertically) { if (saved.isBlank()) Mono(ip) else androidx.compose.material3.Text(saved, style = MaterialTheme.typography.bodyLarge)
+                    if (me) { Spacer(Modifier.width(6.dp)); Badge("ty") } }
+                if (saved.isNotBlank()) Mono(ip)
                 Text("${e["last_seen"].str.orEmpty().replace('T', ' ').take(16)} · ${e["count"].int ?: 0}×", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            SmallIconButton(Icons.Default.Delete, "Smazat", onDelete)
+            Badge(when (role) { "admin" -> "Admin"; "custom" -> "Vlastní"; else -> "Výchozí" }, if (role == "admin") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore, if (open) "Sbalit" else "Rozbalit", Modifier.padding(start = 8.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        if (open) {
         Field("Popis", lbl, { lbl = it }, placeholder = "např. můj mobil")
         if (lbl != (e["label"].str.orEmpty())) TextButton(onClick = { onLabel(lbl) }) { Text("Uložit popis") }
         Choice("Role", listOf("default" to "Výchozí", "custom" to "Vlastní", "admin" to "Admin"), role) { role = it; onSet(mapOf("ip" to ip, "role" to it, "perms" to perms.toList())) }
         if (role == "custom") PermChips(all, perms, label) { onSet(mapOf("ip" to ip, "role" to role, "perms" to perms.toList())) }
+        TextButton(onClick = onDelete) { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error); Spacer(Modifier.width(6.dp)); Text("Smazat", color = MaterialTheme.colorScheme.error) }
+        }
         Divider()
     }
 }

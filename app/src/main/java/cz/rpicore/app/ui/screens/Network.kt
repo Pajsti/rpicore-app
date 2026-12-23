@@ -1,5 +1,6 @@
 package cz.rpicore.app.ui.screens
 
+import cz.rpicore.app.ui.i18n.Icon
 import android.content.ClipData
 import android.content.Intent
 import androidx.compose.foundation.layout.*
@@ -97,7 +98,7 @@ fun NetworkScreen() = ConfigModulePage("network") { cfg, running, actions, reloa
                 OutlinedButton(onClick = { actions.run("phd", refresh = false, onDone = { out = "Pi-hole" to it.resultText(); delay(1500); stats.reload() }) { g.api.call("network", "pihole_disable", 300, cls = IDEMP) } }) { Text("Pauza 5 min") }
                 OutlinedButton(onClick = { actions.run("phe", refresh = false, onDone = { out = "Pi-hole" to it.resultText(); delay(1500); stats.reload() }) { g.api.call("network", "pihole_enable", cls = IDEMP) } }) { Text("Zapnout") }
             }
-            FilledTonalButton(onClick = { nav("pihole") }) { Icon(Icons.Default.OpenInNew, null); Text("Admin") }
+            FilledTonalButton(onClick = { nav("pihole") }) { Icon(Icons.Default.OpenInNew, null); cz.rpicore.app.ui.components.Gap(); Text("Admin") }
         }
     }
 
@@ -121,7 +122,7 @@ fun NetworkScreen() = ConfigModulePage("network") { cfg, running, actions, reloa
         Buttons {
             Button(onClick = { actions.run("vpn", "Uloženo – restartuj modul Síť") { g.api.setConfig("network", mapOf("vpn.enabled" to vEn, "vpn.interface" to vIf,
                 "vpn.port" to (vPort.toIntOrNull() ?: 51820), "vpn.subnet" to vSub, "vpn.server_ip" to vSip, "vpn.endpoint" to vEp.trim())) } }) { Text("Uložit") }
-            FilledTonalButton(onClick = { if (!running) actions.toast("Nejdřív spusť modul Síť") else peerName = "" }) { Icon(Icons.Default.Add, null); Text("Nový klient") }
+            FilledTonalButton(onClick = { if (!running) actions.toast("Nejdřív spusť modul Síť") else peerName = "" }) { Icon(Icons.Default.Add, null); cz.rpicore.app.ui.components.Gap(); Text("Nový klient") }
         }
         Divider()
         val peers = vpn?.get("peers").objects()
@@ -201,8 +202,8 @@ private fun WolCard(actions: Actions) {
         Field("Broadcast", bc, { bc = it })
         Field("Název (pro uložení)", name, { name = it }, placeholder = "Herní PC")
         Buttons {
-            Button(onClick = { wake(mac, bc) }) { Icon(Icons.Default.Bolt, null); Text("Probudit") }
-            OutlinedButton(onClick = { actions.run("wolsave", "Uloženo", refresh = false, onDone = { devs.reload() }) { g.api.wolSave(mac.trim(), name.trim(), bc.trim()) } }) { Icon(Icons.Default.Add, null); Text("Uložit zařízení") }
+            Button(onClick = { wake(mac, bc) }) { Icon(Icons.Default.Bolt, null); cz.rpicore.app.ui.components.Gap(); Text("Probudit") }
+            OutlinedButton(onClick = { actions.run("wolsave", "Uloženo", refresh = false, onDone = { devs.reload() }) { g.api.wolSave(mac.trim(), name.trim(), bc.trim()) } }) { Icon(Icons.Default.Add, null); cz.rpicore.app.ui.components.Gap(); Text("Uložit zařízení") }
         }
         Divider()
         val l = devs.data.orEmpty()
@@ -283,7 +284,7 @@ fun StorageScreen() = ConfigModulePage("storage") { cfg, running, actions, reloa
         ToggleRow("Veřejné (bez hesla)", pub, { pub = it })
         ToggleRow("Povolit zápis", wr, { wr = it })
         Button(onClick = { if (!running) actions.toast("Nejdřív spusť modul Úložiště") else actions.run("shadd", "Složka přidána", onDone = { reload() }) {
-            g.api.call("storage", "add_share", sn.trim(), sp.trim(), pub, wr, cls = IDEMP) } }) { Icon(Icons.Default.Add, null); Text("Přidat složku") }
+            g.api.call("storage", "add_share", sn.trim(), sp.trim(), pub, wr, cls = IDEMP) } }) { Icon(Icons.Default.Add, null); cz.rpicore.app.ui.components.Gap(); Text("Přidat složku") }
     }
     DrivesCard(running, actions)
     confirm.Dialog()
@@ -388,7 +389,7 @@ fun TunnelScreen() = ConfigModulePage("tunnel") { cfg, running, actions, reload 
         Divider()
         Field("Služba", svc, { svc = it }, placeholder = "webui"); Field("Cesta", path, { path = it }, placeholder = "/"); Field("Port", port, { port = it.filter(Char::isDigit) }, number = true, placeholder = "8888")
         Button(onClick = { if (!loaded) actions.toast("Nejdřív načti modul Tunel") else actions.run("tadd", "Cesta přidána", onDone = { reload() }) {
-            g.api.call("tunnel", "add_route", svc, path.ifBlank { "/" }, port.toIntOrNull() ?: 0, cls = IDEMP) } }) { Icon(Icons.Default.Add, null); Text("Přidat") }
+            g.api.call("tunnel", "add_route", svc, path.ifBlank { "/" }, port.toIntOrNull() ?: 0, cls = IDEMP) } }) { Icon(Icons.Default.Add, null); cz.rpicore.app.ui.components.Gap(); Text("Přidat") }
     }
     confirm.Dialog()
 }

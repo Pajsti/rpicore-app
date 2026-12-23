@@ -115,6 +115,33 @@ class RpiClient(
         }
 
     /**
+     * Stáhne soubor rovnou na disk, po kouskách. Zrušení korutiny stahování ukončí, ať zbytečně nebere data.
+     * Záznam v menší kvalitě vzniká až při stahování a délku nemá předem; že dorazil celý, se pozná podle
+     * značky na konci.
+     */
+    suspend fun download(path: String, to: java.io.File) {
+        val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+        exec(path, RequestClass.READ, null, { url -> Request.Builder().url(url).get() }) { r ->
+            if (r.header("Content-Type").orEmpty().startsWith("application/json")) {
+                checkOk(parseJson(r, path)); throw RpiError.Protocol("místo souboru přišla jiná odpověď")
+            }
+            var tail = ByteArray(0)
+            to.outputStream().use { out ->
+                val input = r.body.byteStream()
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    if (job?.isActive == false) throw kotlinx.coroutines.CancellationException("stahování zrušeno")
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    tail = (tail + buf.copyOfRange((n - CLIP_END.size).coerceAtLeast(0), n)).let { it.copyOfRange((it.size - CLIP_END.size).coerceAtLeast(0), it.size) }
+                }
+            }
+            if (r.body.contentLength() < 0 && !tail.contentEquals(CLIP_END)) throw java.io.EOFException("konec chybí, přišlo ${to.length()} B")
+        }
+    }
+
+    /**
      * Libovolný požadavek s nezpracovanou odpovědí (relé pro hodinky). HTTP kódy 403/404/5xx se hlásí jako
      * [RpiError], 401 řeší přihlášení stejně jako ostatní volání.
      */
@@ -210,7 +237,12 @@ class RpiClient(
                         in 500..599 -> throw RpiError.Server(resp.code)
                     }
                     markAuthOk()
-                    val out = parse(resp)
+                    val out = try { parse(resp) } catch (e: IOException) {
+                        // Spojení spadlo uprostřed odpovědi (slabý signál) – čtení se zkusí znovu.
+                        if (e !is java.net.SocketException && e !is java.net.SocketTimeoutException && e !is java.net.ProtocolException && e !is java.io.EOFException) throw e
+                        Redact.d(TAG, "${req.method} ${url.encodedPath} cut off: ${e.javaClass.simpleName}: ${e.message?.take(120)}")
+                        throw RpiError.Timeout(sent = true)
+                    }
                     if (keepOpen && out === resp) close = false
                     return out
                 } finally {
@@ -306,6 +338,8 @@ class RpiClient(
     fun invalidPasswordAcknowledged() { if (_auth.value == AuthState.InvalidPassword) _auth.value = AuthState.Unknown }
 
     companion object {
+        /** Konec záznamu v menší kvalitě (prázdný element Matrosky, viz `camera/saver.py` na serveru). */
+        val CLIP_END = byteArrayOf(0xEC.toByte(), 0x8B.toByte()) + "rpicore-end".toByteArray()
         const val COOKIE = "rpicore_sess"
         const val LOCK_MS = 60_000L
         private const val TAG = "RpiClient"

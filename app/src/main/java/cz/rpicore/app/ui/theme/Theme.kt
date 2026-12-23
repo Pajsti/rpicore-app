@@ -25,31 +25,15 @@ data class Semantic(val ok: Color, val warn: Color, val err: Color, val info: Co
 
 val LocalSemantic = staticCompositionLocalOf { DarkSemantic }
 
-private val DarkSemantic = Semantic(Color(0xFF2CCF9A), Color(0xFFF5B83D), Color(0xFFF37272), Color(0xFF5AA7FF), Color(0xFF22D3A5), Color(0xFF8A93A6), Color(0xFF1C2230), Color(0xFF242B38))
-private val LightSemantic = Semantic(Color(0xFF0F9F73), Color(0xFFB97C05), Color(0xFFD94848), Color(0xFF2F7FE0), Color(0xFF0F9F73), Color(0xFF596273), Color(0xFFF1F3F7), Color(0xFFE2E5EC))
+private val DarkSemantic = Semantic(Color(0xFF45B483), Color(0xFFD9A23C), Color(0xFFE5675D), Color(0xFF2F8CFF), Color(0xFF4EA3A6), Color(0xFF969CA4), Color(0xFF262A2F), Color(0xFF2D3137))
+private val LightSemantic = Semantic(Color(0xFF1E8A5A), Color(0xFFA8740F), Color(0xFFC8463B), Color(0xFF1672E6), Color(0xFF2B8A8C), Color(0xFF596068), Color(0xFFF1F2F4), Color(0xFFCBD0D6))
 
-// Paleta z dashboard.html (ARCHITECTURE §8.2)
+// Paleta „grafit“ z dashboard.html: modrá na šedé, stejné hodnoty jako ve WebUI.
 private val RpiDark = darkColorScheme(
-    primary = Color(0xFF7C6DFA), onPrimary = Color.White, primaryContainer = Color(0xFF2A2554), onPrimaryContainer = Color(0xFFDCD7FF),
-    secondary = Color(0xFF22D3A5), onSecondary = Color(0xFF00382A), secondaryContainer = Color(0xFF113B31), onSecondaryContainer = Color(0xFFB4F2DE),
-    tertiary = Color(0xFF5AA7FF),
-    background = Color(0xFF0D1017), onBackground = Color(0xFFE6E9EF),
-    surface = Color(0xFF0D1017), onSurface = Color(0xFFE6E9EF), surfaceVariant = Color(0xFF1C2230), onSurfaceVariant = Color(0xFF8A93A6),
-    surfaceContainerLowest = Color(0xFF0A0D13), surfaceContainerLow = Color(0xFF10141C), surfaceContainer = Color(0xFF151A23),
-    surfaceContainerHigh = Color(0xFF1C2230), surfaceContainerHighest = Color(0xFF242B38),
-    outline = Color(0xFF2F3747), outlineVariant = Color(0xFF242B38),
-    error = Color(0xFFF37272), onError = Color(0xFF3B0A0A), errorContainer = Color(0xFF4A1A1A), onErrorContainer = Color(0xFFFFDAD6),
+    primary = Color(0xFF2F8CFF), onPrimary = Color(0xFFFFFFFF), primaryContainer = Color(0xFF1B3A63), onPrimaryContainer = Color(0xFFD3E5FF), secondary = Color(0xFF2F8CFF), onSecondary = Color(0xFFFFFFFF), secondaryContainer = Color(0xFF223A59), onSecondaryContainer = Color(0xFFD3E5FF), tertiary = Color(0xFF4EA3A6), onTertiary = Color(0xFF06292A), background = Color(0xFF16181B), onBackground = Color(0xFFE4E6E9), surface = Color(0xFF16181B), onSurface = Color(0xFFE4E6E9), surfaceVariant = Color(0xFF262A2F), onSurfaceVariant = Color(0xFF969CA4), surfaceContainerLowest = Color(0xFF121416), surfaceContainerLow = Color(0xFF1A1D20), surfaceContainer = Color(0xFF1F2226), surfaceContainerHigh = Color(0xFF262A2F), surfaceContainerHighest = Color(0xFF2D3137), outline = Color(0xFF3A3F46), outlineVariant = Color(0xFF2D3137), error = Color(0xFFE5675D), onError = Color(0xFF3B0A0A), errorContainer = Color(0xFF4A1F1C), onErrorContainer = Color(0xFFFFDAD6),
 )
 private val RpiLight = lightColorScheme(
-    primary = Color(0xFF6555F0), onPrimary = Color.White, primaryContainer = Color(0xFFE6E2FF), onPrimaryContainer = Color(0xFF21155E),
-    secondary = Color(0xFF0F9F73), onSecondary = Color.White, secondaryContainer = Color(0xFFCDF3E5), onSecondaryContainer = Color(0xFF00382A),
-    tertiary = Color(0xFF2F7FE0),
-    background = Color(0xFFF3F4F7), onBackground = Color(0xFF151A23),
-    surface = Color(0xFFF3F4F7), onSurface = Color(0xFF151A23), surfaceVariant = Color(0xFFF1F3F7), onSurfaceVariant = Color(0xFF596273),
-    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF8F9FB), surfaceContainer = Color.White,
-    surfaceContainerHigh = Color(0xFFF1F3F7), surfaceContainerHighest = Color(0xFFE2E5EC),
-    outline = Color(0xFFD3D8E2), outlineVariant = Color(0xFFE2E5EC),
-    error = Color(0xFFD94848), onError = Color.White, errorContainer = Color(0xFFFFDAD6), onErrorContainer = Color(0xFF410002),
+    primary = Color(0xFF1672E6), onPrimary = Color(0xFFFFFFFF), primaryContainer = Color(0xFFD5E6FD), onPrimaryContainer = Color(0xFF0A2F61), secondary = Color(0xFF1672E6), onSecondary = Color(0xFFFFFFFF), secondaryContainer = Color(0xFFDCE9FB), onSecondaryContainer = Color(0xFF0F4384), tertiary = Color(0xFF2B8A8C), onTertiary = Color(0xFFFFFFFF), background = Color(0xFFF1F2F4), onBackground = Color(0xFF1B1E22), surface = Color(0xFFF1F2F4), onSurface = Color(0xFF1B1E22), surfaceVariant = Color(0xFFF1F2F4), onSurfaceVariant = Color(0xFF596068), surfaceContainerLowest = Color(0xFFFFFFFF), surfaceContainerLow = Color(0xFFFFFFFF), surfaceContainer = Color(0xFFFFFFFF), surfaceContainerHigh = Color(0xFFF1F2F4), surfaceContainerHighest = Color(0xFFE3E6EA), outline = Color(0xFFB4BAC3), outlineVariant = Color(0xFFCBD0D6), error = Color(0xFFC8463B), onError = Color(0xFFFFFFFF), errorContainer = Color(0xFFFFDAD6), onErrorContainer = Color(0xFF410002),
 )
 
 @Composable

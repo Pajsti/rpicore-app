@@ -37,6 +37,11 @@ class NetworkMonitor(context: Context, private val onChange: (NetState) -> Unit)
             hasLan = caps.any { it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || it.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) } ||
                 cm.getNetworkCapabilities(cm.activeNetwork)?.let { it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || it.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) } == true,
             vpn = caps.any { it.hasTransport(NetworkCapabilities.TRANSPORT_VPN) },
+            // připojená, ale nefunkční Wi-Fi nic nemění: internet jde dál přes data
+            mobile = caps.any { it.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) } && caps.none {
+                (it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || it.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) &&
+                    it.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            },
         )
     }
 

@@ -1,5 +1,6 @@
 package cz.rpicore.app.ui.screens
 
+import cz.rpicore.app.ui.i18n.Icon
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -23,6 +24,7 @@ import cz.rpicore.app.core.model.Perm
 import cz.rpicore.app.ui.*
 import cz.rpicore.app.ui.components.*
 import cz.rpicore.app.ui.theme.LocalSemantic
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 
 @Composable
@@ -41,8 +43,11 @@ fun CameraScreen() {
     val mode = i?.get("mode").str ?: cfg?.get("mode").str ?: "away"
     var filesKey by remember { mutableIntStateOf(0) }
 
-    if (!running) SectionCard { Box(Modifier.fillMaxWidth().aspectRatio(16 / 9f), contentAlignment = Alignment.Center) { CamMessage("Kamera není spuštěná") } }
-    else if (st.can(Perm.VIEW_STREAM)) LiveCard(i, cfg, mode, st.can(Perm.MOTION), st.can(Perm.SNAPSHOT), st.can(Perm.RECORDING), actions, info) { filesKey++ }
+    if (!running) SectionCard {
+        Box(Modifier.fillMaxWidth().aspectRatio(16 / 9f), contentAlignment = Alignment.Center) { CamMessage("Kamera není spuštěná") }
+        MobileDataBox(st.can(Perm.FILES))
+    }
+    else if (st.can(Perm.VIEW_STREAM)) LiveCard(i, cfg, mode, st.can(Perm.MOTION), st.can(Perm.SNAPSHOT), st.can(Perm.RECORDING), st.can(Perm.FILES), actions, info) { filesKey++ }
 
     if (st.can(Perm.FILES)) RecordingsCard(filesKey, actions)
     if (cfg != null) { key(cfgL.reloadKey) { MotionCard(cfg, actions); AudioCard(cfg, i, running, mode, actions) } }
@@ -50,11 +55,34 @@ fun CameraScreen() {
     if (cfg != null) key(cfgL.reloadKey) { CameraSettings(cfg, actions) }
 }
 
+/** Co smí kamera stahovat přes mobilní data; na Wi-Fi se neukazuje. */
 @Composable
-private fun LiveCard(i: JsonObject?, cfg: JsonObject?, mode: String, canMotion: Boolean, canSnap: Boolean, canRec: Boolean,
+private fun MobileDataBox(files: Boolean) {
+    val g = LocalGraph.current
+    val net by g.endpoints.state.collectAsStateWithLifecycle()
+    val st by g.settings.flow.collectAsStateWithLifecycle()
+    if (!net.net.mobile) return
+    fun set(t: (cz.rpicore.app.core.data.AppSettings) -> cz.rpicore.app.core.data.AppSettings) { g.scope.launch { g.settings.update(t) } }
+    Surface(Modifier.fillMaxWidth(), MaterialTheme.shapes.medium, MaterialTheme.colorScheme.surfaceContainerHighest) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Default.SignalCellularAlt, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Jsi na mobilních datech", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            ToggleRow("Šetřit data", st.mobileSaver, { v -> set { it.copy(mobileSaver = v) } }, "Obraz a záznamy v trochu nižší kvalitě, asi čtvrtina dat.")
+            if (files) ToggleRow("Přednačítat záznamy", st.mobilePreload, { v -> set { it.copy(mobilePreload = v) } }, "2 předchozí a 2 další, ať se přepínají hned.")
+        }
+    }
+}
+
+@Composable
+private fun LiveCard(i: JsonObject?, cfg: JsonObject?, mode: String, canMotion: Boolean, canSnap: Boolean, canRec: Boolean, canFiles: Boolean,
                      actions: Actions, info: Loadable<JsonObject>, onFilesChanged: () -> Unit) {
     val g = LocalGraph.current
     val ctx = LocalContext.current
+    val net by g.endpoints.state.collectAsStateWithLifecycle()
+    val st by g.settings.flow.collectAsStateWithLifecycle()
+    val stream = "/rpicore/videostream/mjpeg" + if (net.net.mobile && st.mobileSaver) "?q=low" else ""
     var full by remember { mutableStateOf(false) }
     var listen by remember { mutableStateOf<androidx.media3.exoplayer.ExoPlayer?>(null) }
     DisposableEffect(Unit) { onDispose { listen?.release() } }
@@ -71,20 +99,21 @@ private fun LiveCard(i: JsonObject?, cfg: JsonObject?, mode: String, canMotion: 
     }) {
         val box = Modifier.fillMaxWidth().aspectRatio(16 / 9f).clip(MaterialTheme.shapes.medium)
         if (mode == "home") Box(box, contentAlignment = Alignment.Center) { CamMessage("Režim Doma – kamera je neaktivní.") }
-        else MjpegView("/rpicore/videostream/mjpeg", box.clickable { full = true })
+        else MjpegView(stream, box.clickable { full = true }, active = !full)
+        MobileDataBox(canFiles)
         Buttons {
-            if (mode != "home") OutlinedButton(onClick = { full = true }) { Icon(Icons.Default.Fullscreen, null); Text("Celá obrazovka") }
+            if (mode != "home") OutlinedButton(onClick = { full = true }) { Icon(Icons.Default.Fullscreen, null); cz.rpicore.app.ui.components.Gap(); Text("Celá obrazovka") }
             if (audioOn) OutlinedButton(onClick = {
                 if (listen != null) { listen?.release(); listen = null }
                 else listen = buildPlayer(ctx, g, "/rpicore/audio").also { if (it == null) actions.toast("Server není dostupný") }
-            }) { Icon(if (listen != null) Icons.Default.VolumeOff else Icons.Default.VolumeUp, null); Text(if (listen != null) "Ztlumit" else "Poslech") }
+            }) { Icon(if (listen != null) Icons.Default.VolumeOff else Icons.Default.VolumeUp, null); cz.rpicore.app.ui.components.Gap(); Text(if (listen != null) "Ztlumit" else "Poslech") }
             if (canSnap) OutlinedButton(enabled = !actions.isBusy("snap"), onClick = { actions.run("snap", "Snímek uložen", onDone = { onFilesChanged() }) { g.api.snapshot() } }) {
-                Icon(Icons.Default.PhotoCamera, null); Text("Snímek") }
+                Icon(Icons.Default.PhotoCamera, null); cz.rpicore.app.ui.components.Gap(); Text("Snímek") }
             if (canRec) OutlinedButton(enabled = !actions.isBusy("clip"), onClick = { actions.run("clip", "Ukládám klip…") { g.api.saveClip() } }) {
-                Icon(Icons.Default.VideoFile, null); Text("Uložit klip") }
+                Icon(Icons.Default.VideoFile, null); cz.rpicore.app.ui.components.Gap(); Text("Uložit klip") }
             if (canRec) Button(enabled = !actions.isBusy("rec"), colors = if (recording) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error) else ButtonDefaults.buttonColors(),
                 onClick = { actions.run("rec", if (recording) "Nahrávání uloženo" else "Nahrávám…", onDone = { info.reload(); onFilesChanged() }) { g.api.record(!recording) } }) {
-                Icon(if (recording) Icons.Default.Stop else Icons.Default.FiberManualRecord, null); Text(if (recording) "Zastavit nahrávání" else "Nahrávat") }
+                Icon(if (recording) Icons.Default.Stop else Icons.Default.FiberManualRecord, null); cz.rpicore.app.ui.components.Gap(); Text(if (recording) "Zastavit nahrávání" else "Nahrávat") }
         }
         val res = i?.get("resolution").str ?: cfg?.get("resolution").arr?.joinToString("x") { it.str.orEmpty() } ?: "640x480"
         Text(listOfNotNull(res, "${i?.get("fps").str ?: cfg?.get("fps").str ?: 15} fps", "náhled ${i?.get("preview_fps").str ?: cfg?.get("preview_fps").str ?: 5} fps",
@@ -92,7 +121,7 @@ private fun LiveCard(i: JsonObject?, cfg: JsonObject?, mode: String, canMotion: 
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if (full) Dialog({ full = false }, DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxSize().clickable { full = false }) { MjpegView("/rpicore/videostream/mjpeg", Modifier.fillMaxSize()) }
+        Box(Modifier.fillMaxSize().clickable { full = false }) { MjpegView(stream, Modifier.fillMaxSize()) }
     }
 }
 
@@ -198,7 +227,7 @@ private fun ImageCard(actions: Actions) {
             }
             if (h.containsKey("power_line_frequency")) Choice("Frekvence sítě (proti blikání)", listOf(50 to "50 Hz (Evropa)", 60 to "60 Hz", 0 to "Vypnuto"), pl) { pl = it; save("power_line" to it) }
             OutlinedButton(onClick = { save("focus_auto" to true, "exposure_auto" to true, "brightness" to 0, "contrast" to 128, "power_line" to 50, reload = true) }) {
-                Icon(Icons.Default.Refresh, null); Text("Výchozí")
+                Icon(Icons.Default.Refresh, null); cz.rpicore.app.ui.components.Gap(); Text("Výchozí")
             }
         }
     }

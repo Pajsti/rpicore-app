@@ -1,5 +1,6 @@
 package cz.rpicore.app.ui.screens
 
+import cz.rpicore.app.ui.i18n.Icon
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -53,15 +54,8 @@ fun OverviewScreen() {
         { m -> StatTile(Icons.Default.Dns, "RAM", fmt(x.ramPercent, 0, " %"), "${x.ramUsedMb?.toInt() ?: 0} / ${x.ramTotalMb?.toInt() ?: 0} MB", x.ramPercent, levelColor(x.ramPercent, 75.0, 90.0), m) },
         { m -> StatTile(Icons.Default.Storage, "Disk", fmt(x.diskPercent, 0, " %"), "${fmt(x.diskFreeGb, 1, "")} GB volno", x.diskPercent, levelColor(x.diskPercent, 80.0, 92.0), m) },
     )
-    BoxWithConstraints {
-        val cols = if (maxWidth < 600.dp) 2 else 4
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            tiles.chunked(cols).forEach { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.height(IntrinsicSize.Min)) {
-                    row.forEach { it(Modifier.weight(1f).fillMaxHeight()) }
-                }
-            }
-        }
+    cz.rpicore.app.ui.components.TileGrid(tiles)
+    run {
     }
 
     if (st.advice.issues.isNotEmpty()) {
@@ -200,11 +194,11 @@ private fun ClimateWidget(c: cz.rpicore.app.core.model.Climate) {
 private fun ClimateItem(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, value: String, unit: String,
                         trend: Double?, eps: Double, sub: String, modifier: Modifier) {
     Surface(modifier, shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-        Column(Modifier.padding(10.dp)) {
+        Column(Modifier.padding(horizontal = 8.dp, vertical = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(icon, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.width(4.dp))
-                Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1)
@@ -240,8 +234,8 @@ fun NowPlaying(m: cz.rpicore.app.core.model.MediaState?, compact: Boolean, onSee
             Text(if (hasSong) m!!.title else "Nic nehraje", style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(buildString {
-                if (m?.isSpotify == true) append("Spotify Connect" + (m.client?.let { " ($it)" } ?: "") + " · ")
-                if (m?.isBluetooth == true) append("Bluetooth" + (m.client?.let { " ($it)" } ?: "") + " · ")
+                if (m?.isSpotify == true) append("Spotify Connect" + (m.client?.ifBlank { null }?.let { " ($it)" } ?: "") + " · ")
+                if (m?.isBluetooth == true) append("Bluetooth" + (m.client?.ifBlank { null }?.let { " ($it)" } ?: "") + " · ")
                 append(stateTxt)
                 if (hasSong && m!!.artist.isNotBlank()) append(" · " + m.artist)
                 if (hasSong && m!!.radio) append(" · rádio")

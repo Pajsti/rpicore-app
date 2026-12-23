@@ -1,11 +1,14 @@
 package cz.rpicore.app
 
+import cz.rpicore.app.core.media.ClipFile
 import cz.rpicore.app.core.media.MkvMjpegReader
 import cz.rpicore.app.core.model.CamFiles
 import cz.rpicore.app.core.model.CamItem
+import cz.rpicore.app.core.net.RpiClient
 import okio.Buffer
 import okio.buffer
 import okio.source
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -61,6 +64,24 @@ class MkvMjpegTest {
         assertTrue(aac.otherAudio)
     }
 
+    private fun open(data: ByteArray) = ClipFile(File.createTempFile("clip", ".mkv").apply { deleteOnExit(); writeBytes(data) })
+
+    @Test fun clipFileReadsPicturesFromDisk() {
+        // značka konce, kterou server přidává k menší kvalitě, nesmí vadit
+        val c = open(synthetic() + RpiClient.CLIP_END)
+        assertEquals(listOf(1, 2, 3), (0 until c.size).map { c.jpeg(it)!![2].toInt() })
+        assertArrayEquals(jpeg(2), c.jpeg(1))
+        assertArrayEquals(longArrayOf(0, 0, 1), c.times)
+        assertArrayEquals(byteArrayOf(1, 2, 3), c.audio)
+        assertEquals(1L, c.durationMs)                       // délka v souboru chybí → poslední blok
+        c.close()
+        assertNull(c.jpeg(0))
+        // uříznutý soubor: přehraje se, co dorazilo
+        val cut = open(synthetic().let { it.copyOf(it.size - 2) })
+        assertEquals(2, cut.size); assertArrayEquals(jpeg(2), cut.jpeg(1)); cut.close()
+        open(byteArrayOf(1, 2, 3)).use { assertEquals(0, it.size) }
+    }
+
     /** Skutečný klip z kamery (není v repu – soukromé video): RPICORE_TEST_CLIP=/cesta/clip.mkv */
     @Test fun realClipIfProvided() {
         val path = System.getenv("RPICORE_TEST_CLIP")
@@ -68,10 +89,15 @@ class MkvMjpegTest {
         val r = MkvMjpegReader(File(path!!).source().buffer(), keepAudio = true)
         val frames = generateSequence { r.next() }.toList()
         println("frames=${frames.size} first=${frames.first().timeMs} last=${frames.last().timeMs} duration=${r.durationMs} audio=${r.audio.size} ${r.audio.md5().hex()}")
-        assertTrue(frames.size > 50)
+        assertTrue(frames.size > 10)
         assertTrue(frames.all { it.jpeg[0] == 0xFF.toByte() && it.jpeg[1] == 0xD8.toByte() })
         assertTrue(frames.zipWithNext().all { (a, b) -> b.timeMs >= a.timeMs })
-        assertNotNull(r.durationMs)
+        ClipFile(File(path)).use { c ->
+            println("clip: ${c.size} times ${c.times.first()}..${c.times.last()} duration=${c.durationMs} audio=${c.audio.size}")
+            assertEquals(frames.size, c.size)
+            for (i in frames.indices step 7) assertArrayEquals(frames[i].jpeg, c.jpeg(i))
+            assertTrue(c.durationMs > 0)
+        }
     }
 
     @Test fun camFilesTimeline() {

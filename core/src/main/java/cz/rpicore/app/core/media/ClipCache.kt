@@ -5,15 +5,16 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Stažené klipy kamery na disku (cache aplikace): opakované přehrání ani přednačtení nestahuje znovu.
+ * Přes paměť nejde nikdy celý klip.
  *
- * Klip se smaže [ttlMs] (1 h) po posledním použití: čas se obnoví při otevření i při odchodu z klipu
- * ([touch]). Úklid ([prune]) běží při startu a při odchodu z klipu; [maxBytes] je pojistka proti
- * zaplnění (nejdřív jdou nejstarší).
+ * Klip nepoužitý déle než [ttlMs] smaže [prune] (při startu a při odchodu z klipu), po odchodu z aplikace
+ * všechno smaže [clear]. [maxBytes] je pojistka proti zaplnění (nejdřív jdou nejstarší).
  */
 class ClipCache(private val dir: File, private val maxBytes: Long, private val ttlMs: Long = 60 * 60_000L) {
     private val locks = ConcurrentHashMap<String, Mutex>()
@@ -29,28 +30,29 @@ class ClipCache(private val dir: File, private val maxBytes: Long, private val t
     fun has(path: String, size: Long) = file(path, size).isFile
 
     /**
-     * Klip z disku, nebo ho stáhne přes [fetch] a uloží. Souběžné volání pro stejný klip (přehrání +
-     * přednačtení) stahuje jen jednou.
+     * Klip na disku; když tam není, [fetch] ho stáhne do souboru, který dostane. Souběžné volání pro stejný
+     * klip (přehrání + přednačtení) stahuje jen jednou, po chybě nebo zrušení nezůstane nic.
      */
-    suspend fun load(path: String, size: Long, fetch: suspend () -> ByteArray): ByteArray {
+    suspend fun load(path: String, size: Long, fetch: suspend (File) -> Unit): File {
         val f = file(path, size)
         return locks.getOrPut(f.name) { Mutex() }.withLock {
-            withContext(Dispatchers.IO) { if (f.isFile) runCatching { f.readBytes() }.getOrNull()?.also { f.setLastModified(System.currentTimeMillis()) } else null }
-                ?: fetch().also { bytes ->
-                    withContext(Dispatchers.IO) {
-                        runCatching {
-                            dir.mkdirs()
-                            val tmp = File(dir, f.name + ".part")
-                            tmp.writeBytes(bytes)
-                            if (!tmp.renameTo(f)) tmp.delete()
-                        }
-                        trimToSize()
-                    }
+            withContext(Dispatchers.IO) {
+                if (f.isFile) f.setLastModified(System.currentTimeMillis())
+                else {
+                    dir.mkdirs()
+                    val tmp = File(dir, f.name + ".part")
+                    try {
+                        fetch(tmp)
+                        if (!tmp.renameTo(f)) throw IOException("Záznam nejde uložit")
+                    } finally { tmp.delete() }
+                    trimToSize()
                 }
+                f
+            }
         }
     }
 
-    /** Klip opuštěn → hodina běží od teď. */
+    /** Klip opuštěn → čas do smazání běží od teď. */
     fun touch(path: String, size: Long) { file(path, size).takeIf { it.isFile }?.setLastModified(System.currentTimeMillis()) }
 
     /** Smaže klipy nepoužité déle než [ttlMs] (a nedokončená stažení). */
@@ -60,6 +62,11 @@ class ClipCache(private val dir: File, private val maxBytes: Long, private val t
             else if (now - f.lastModified() > ttlMs && locks[f.name]?.isLocked != true) f.delete()
         }
     }
+
+    /** Smaže všechno kromě toho, co se právě stahuje. */
+    fun clear() { dir.listFiles()?.forEach { f -> if (locks[f.name.removeSuffix(".part")]?.isLocked != true) f.delete() } }
+
+    fun isEmpty() = dir.list().isNullOrEmpty()
 
     private fun trimToSize() {
         val files = dir.listFiles()?.filter { it.isFile && it.name.endsWith(".mkv") }?.sortedBy { it.lastModified() } ?: return

@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
+import cz.rpicore.app.core.media.ClipFile
 import java.util.BitSet
 import kotlin.math.abs
 import kotlin.math.max
@@ -16,7 +17,7 @@ import kotlin.math.roundToInt
 
 /**
  * Kde se v záznamu hýbe obraz. Stejný výpočet jako detektor na Pi (`camera/zones.py`): obraz zmenšený na
- * mřížku se porovná s obrazem o půl sekundy starším. Počítá se v telefonu ze snímků přehrávaného záznamu
+ * mřížku se porovná s obrazem o půl sekundy starším a pohyb je, když se mění asi vteřinu v kuse. Počítá se v telefonu ze snímků přehrávaného záznamu
  * a kreslí se jen přes obraz, soubor se nemění. Funguje proto i na starších záznamech.
  */
 object MotionMap {
@@ -106,31 +107,64 @@ object MotionMap {
 }
 
 /** Pohyb v jednom snímku záznamu. */
-class MotionAt(val cells: BitSet, val gh: Int) { val boxes = MotionMap.boxes(cells, gh) }
+class MotionAt(val cells: BitSet, val gh: Int) { val boxes by lazy { MotionMap.boxes(cells, gh) } }
 
-/** Porovnává snímky jdoucí po sobě, každý s posledním aspoň o [MotionMap.BACK_MS] starším. */
+/**
+ * Prochází snímky jdoucí po sobě a hlásí pohyb jako Pi (`MotionRule` v zones.py): obraz se musí měnit pořád,
+ * v [HITS] z posledních [CHECKS] kontrol. Rozsvícené světlo nebo skok automatické expozice změní dvě až tři.
+ */
 class MotionScan(private val mask: BooleanArray, private val gh: Int, private val sensitivity: Double) {
-    private val past = ArrayDeque<Pair<Long, IntArray>>()
+    private class Waiting(val i: Int, val timeMs: Long, val at: MotionAt)
 
-    fun next(timeMs: Long, grid: IntArray): MotionAt? {
+    private val past = ArrayDeque<Pair<Long, IntArray>>()
+    private val waiting = ArrayDeque<Waiting>()
+    private val checked = ArrayDeque<IntArray>()
+    private val hits = ArrayDeque<Pair<Long, Boolean>>()
+    private var due = 0L
+
+    /** Dívalo by se Pi na snímek v tomhle čase? */
+    fun isCheck(timeMs: Long) = timeMs >= due
+
+    /** Vrací snímky, u kterých je teď jisté, že je v nich pohyb: tenhle a pár předchozích. */
+    fun next(i: Int, timeMs: Long, grid: IntArray): Map<Int, MotionAt> {
+        // co se hýbe, se počítá v každém snímku, ať zvýraznění jde plynule s obrazem
         val until = timeMs - MotionMap.BACK_MS
         while (past.size > 1 && past[1].first <= until) past.removeFirst()
-        val ref = past.firstOrNull()?.takeIf { it.first <= until }?.second
+        past.firstOrNull()?.takeIf { it.first <= until }?.let { MotionMap.changed(grid, it.second, mask, sensitivity) }
+            ?.let { waiting += Waiting(i, timeMs, MotionAt(it, gh)) }
         past += timeMs to grid
-        return ref?.let { MotionMap.changed(grid, it, mask, sensitivity) }?.let { MotionAt(it, gh) }
+        if (!isCheck(timeMs)) return emptyMap()
+        due = timeMs + CHECK_MS
+        if (checked.size == 2) {
+            hits += timeMs to (MotionMap.changed(grid, checked.removeFirst(), mask, sensitivity) != null)
+            if (hits.size > CHECKS) hits.removeFirst()
+        }
+        checked += grid
+        if (hits.lastOrNull()?.second == true && hits.count { it.second } >= HITS)
+            return waiting.associate { it.i to it.at }.also { waiting.clear() }
+        while (waiting.isNotEmpty() && waiting.first().timeMs < (hits.firstOrNull()?.first ?: 0)) waiting.removeFirst()
+        return emptyMap()
+    }
+
+    private companion object {
+        const val CHECK_MS = 225L
+        const val CHECKS = 6
+        const val HITS = 5
     }
 }
 
-/** Víc porovnání se v jednom záznamu nedělá; dlouhé nahrávky se projdou řidčeji. */
-private const val MAX_CHECKS = 4000
+/** Delší záznam se neprochází snímek po snímku, ale jen tak často, jak se dívá Pi. */
+private const val MAX_FRAMES = 4000
 
-/** Projde celý záznam ([frames] = čas v ms, JPEG) a po každém snímku ohlásí, jestli a kde je v něm pohyb. */
-fun findMotion(frames: List<Pair<Long, ByteArray>>, zones: List<Zone>, sensitivity: Double, onFrame: (Int, MotionAt?) -> Unit) {
+/** Projde celý záznam; [onFrame] dostane číslo právě prohlédnutého snímku a snímky, ve kterých se našel pohyb. */
+fun findMotion(clip: ClipFile, zones: List<Zone>, sensitivity: Double, onFrame: (Int, Map<Int, MotionAt>) -> Unit) {
     val opts = BitmapFactory.Options()
     var scan: MotionScan? = null
     var gh = 0
-    for (i in frames.indices step max(1, (frames.size + MAX_CHECKS - 1) / MAX_CHECKS)) {
-        val (time, jpeg) = frames[i]
+    for (i in 0 until clip.size) {
+        val time = clip.times[i]
+        if (clip.size > MAX_FRAMES && scan?.isCheck(time) == false) continue
+        val jpeg = clip.jpeg(i) ?: continue
         val s = scan ?: run {
             BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, opts.apply { inJustDecodeBounds = true })
             opts.inJustDecodeBounds = false
@@ -143,7 +177,7 @@ fun findMotion(frames: List<Pair<Long, ByteArray>>, zones: List<Zone>, sensitivi
         val b = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, opts) ?: continue
         val px = IntArray(b.width * b.height)
         b.getPixels(px, 0, b.width, 0, 0, b.width, b.height)
-        onFrame(i, s.next(time, MotionMap.luma(px, b.width, b.height, gh)))
+        onFrame(i, s.next(i, time, MotionMap.luma(px, b.width, b.height, gh)))
         b.recycle()
     }
 }

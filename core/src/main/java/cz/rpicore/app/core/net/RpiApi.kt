@@ -40,7 +40,9 @@ class RpiApi(val c: RpiClient) {
     // ---------- soubory kamery
     suspend fun files(folder: String) = c.get("/api/files?folder=$folder")
     suspend fun deleteFile(path: String) = c.post("/api/files/delete", jsonObjectOf("path" to path), UNSAFE)
-    fun downloadPath(path: String, inline: Boolean) = "/api/files/download?path=" + java.net.URLEncoder.encode(path, "UTF-8") + "&inline=" + (if (inline) 1 else 0)
+    /** [low] = záznam v menší kvalitě, asi čtvrtina dat (starší server pošle původní). */
+    fun downloadPath(path: String, inline: Boolean, low: Boolean = false) =
+        "/api/files/download?path=" + java.net.URLEncoder.encode(path, "UTF-8") + "&inline=" + (if (inline) 1 else 0) + if (low) "&q=low" else ""
 
     // ---------- WOL / ACL
     suspend fun wolDevices() = c.get("/api/wol/devices")

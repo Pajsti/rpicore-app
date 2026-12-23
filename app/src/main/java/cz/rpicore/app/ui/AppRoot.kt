@@ -21,7 +21,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
+import cz.rpicore.app.ui.i18n.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -39,6 +39,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -108,9 +110,10 @@ private fun Shell(g: AppGraph, nav: NavHostController, snack: SnackbarHostState)
                     title = { Text(titleFor(route, entry?.arguments?.getString("name")), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     navigationIcon = { if (!topLevel) IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Zpět") } },
                     actions = {
-                        if (route != "wled" && g.settings.current.wledUrl.isNotBlank())
+                        // Podstránka: místo patří názvu, takže bez žárovky a stav spojení jen jako tečka.
+                        if (topLevel && g.settings.current.wledUrl.isNotBlank())
                             IconButton(onClick = { nav.navigate("wled") { launchSingleTop = true } }) { Icon(Icons.Default.Lightbulb, "LED pásek (WLED)") }
-                        EndpointChip(g) { nav.navigate("settings/servers") { launchSingleTop = true } }
+                        EndpointChip(g, compact = !topLevel) { nav.navigate("settings/servers") { launchSingleTop = true } }
                         IconButton(onClick = { g.endpoints.recheckNow(); g.server.refreshSoon() }) { Icon(Icons.Default.Refresh, "Obnovit") }
                     },
                     scrollBehavior = scroll,
@@ -180,7 +183,7 @@ private fun titleFor(route: String, name: String?): String = when {
 
 /** Čip „Lokální / Tailscale / Offline“ + latence (IMPLEMENTATION_PLAN E4). */
 @Composable
-fun EndpointChip(g: AppGraph, onClick: () -> Unit) {
+fun EndpointChip(g: AppGraph, compact: Boolean = false, onClick: () -> Unit) {
     val ep by g.endpoints.state.collectAsStateWithLifecycle()
     val conn by g.server.conn.collectAsStateWithLifecycle()
     val sem = LocalSemantic.current
@@ -189,6 +192,12 @@ fun EndpointChip(g: AppGraph, onClick: () -> Unit) {
     val label = when {
         active == null -> if (ep.checking) "Hledám…" else "Offline"
         else -> active.label + (ep.health(active).latencyMs?.let { " · ${it} ms" } ?: "")
+    }
+    if (compact && !offline) {
+        IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = cz.rpicore.app.ui.i18n.tr("Připojení") + ": " + label }) {
+            Dot(if (active == EndpointId.LOCAL) sem.ok else sem.info, 10)
+        }
+        return
     }
     AssistChip(
         onClick = onClick,

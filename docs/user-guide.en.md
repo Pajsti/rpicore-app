@@ -31,6 +31,10 @@ pulse timing and the feeding history.
 ### Kamera (Camera)
 - **Živý obraz** (live view); **Doma / Pryč** (home / away) mode, where *Doma* means privacy and the
   camera sends no picture; snapshot, save clip, recording.
+- **On mobile data** a short setting appears right under the picture; both switches start turned on:
+  - **Šetřit data** (save data): picture and recordings in slightly lower quality, about a quarter of the data
+    (needs a server from December 2026 or newer).
+  - **Přednačítat záznamy** (preload recordings): downloads the 2 previous and 2 next recordings ahead.
 - **Detekce pohybu → Oblasti detekce** (detection zones): draw around places to watch (*Hlídat*) or ignore
   (*Nehlídat*) in the camera picture.
 - **Obraz** (picture): focus, exposure, brightness, contrast and mains frequency (50 Hz in Europe).
@@ -40,9 +44,10 @@ pulse timing and the feeding history.
   - Tap a stretch to play the clip inside the app. Double-tap or pinch the video to zoom up to 8×.
   - **Ukázat pohyb** (show motion) under the video marks the places that move in the picture, and the moments
     on the slider. Only the app draws it, the file stays as it is. It uses the current zones and sensitivity.
-  - A played clip stays on the phone and is deleted an hour after you close it. The phone keeps at
-    most 400 MB of clips.
-  - On Wi-Fi the neighbouring clips download in the background, so the next one starts at once.
+    A light switched on or a jump of the automatic exposure doesn't count as motion.
+  - The 2 previous and 2 next clips download in the background, so switching is instant.
+  - Downloaded clips are only temporary: they are deleted about 15 minutes after you leave the app and never take
+    more than 150 MB.
 - **Log pohybu** (motion log) shows the last 5 events; **Zobrazit více** (show more) loads more.
 
 ### Média (Media)

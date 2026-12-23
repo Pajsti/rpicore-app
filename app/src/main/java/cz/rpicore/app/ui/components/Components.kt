@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -24,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -35,7 +37,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
+import cz.rpicore.app.ui.i18n.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -103,6 +105,19 @@ fun levelColor(v: Double?, warn: Double, crit: Double): Color {
 }
 
 @Composable
+/** Dlaždice s hodnotami vedle sebe: dvě na telefonu, čtyři na široké obrazovce. */
+fun TileGrid(tiles: List<@Composable (Modifier) -> Unit>) = androidx.compose.foundation.layout.BoxWithConstraints {
+    val cols = if (maxWidth < 600.dp) 2 else 4
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        tiles.chunked(cols).forEach { row ->
+            Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                row.forEach { it(Modifier.weight(1f).fillMaxHeight()) }
+            }
+        }
+    }
+}
+
+@Composable
 fun StatTile(icon: ImageVector, label: String, value: String, sub: String, pct: Double?, color: Color, modifier: Modifier = Modifier) {
     Card(modifier.semantics(mergeDescendants = true) {}, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer), shape = MaterialTheme.shapes.large) {
         Column(Modifier.padding(14.dp)) {
@@ -114,7 +129,7 @@ fun StatTile(icon: ImageVector, label: String, value: String, sub: String, pct: 
             Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
             Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(8.dp))
-            LinearProgressIndicator(progress = { ((pct ?: 0.0) / 100.0).toFloat().coerceIn(0f, 1f) }, Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
+            if (pct != null) LinearProgressIndicator(progress = { (pct / 100.0).toFloat().coerceIn(0f, 1f) }, Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
                 color = color, trackColor = MaterialTheme.colorScheme.surfaceContainerHighest, drawStopIndicator = {})
         }
     }
@@ -148,7 +163,7 @@ fun Note(text: String, kind: NoteKind = NoteKind.INFO, modifier: Modifier = Modi
     val c = when (kind) { NoteKind.INFO -> MaterialTheme.colorScheme.onSurfaceVariant; NoteKind.WARN -> s.warn; NoteKind.ERR -> s.err; NoteKind.OK -> s.ok }
     Surface(modifier.fillMaxWidth(), color = c.copy(alpha = 0.10f), shape = MaterialTheme.shapes.medium) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (kind != NoteKind.INFO) { Icon(Icons.Default.Warning, null, tint = c, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)) }
+            if (kind != NoteKind.INFO) { Icon(if (kind == NoteKind.OK) Icons.Default.CheckCircle else Icons.Default.Warning, null, tint = c, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)) }
             Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = if (kind == NoteKind.INFO) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
             action?.invoke()
         }
@@ -195,7 +210,7 @@ fun ListRow(
             Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, fontFamily = if (mono) FontFamily.Monospace else null)
             if (!subtitle.isNullOrBlank()) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
-        Row(verticalAlignment = Alignment.CenterVertically, content = trailing)
+        Row(Modifier.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically, content = trailing)
     }
 }
 
@@ -207,6 +222,7 @@ fun ToggleRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, subt
             Text(title, style = MaterialTheme.typography.bodyLarge)
             if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        Spacer(Modifier.width(12.dp))
         Switch(checked, onChange, enabled = enabled)
     }
 }
@@ -333,3 +349,7 @@ fun StartStopButtons(running: Boolean, onStart: () -> Unit, onStop: () -> Unit, 
 
 @Composable
 fun Reveal(visible: Boolean, content: @Composable () -> Unit) = AnimatedVisibility(visible) { content() }
+
+/** Mezera mezi ikonou a textem tlačítka. */
+@Composable
+fun Gap() = Spacer(Modifier.width(6.dp))

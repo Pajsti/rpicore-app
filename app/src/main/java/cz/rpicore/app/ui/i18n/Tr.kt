@@ -83,3 +83,9 @@ fun TrSnackbarHost(state: androidx.compose.material3.SnackbarHostState) = androi
         action = d.visuals.actionLabel?.let { l -> { androidx.compose.material3.TextButton({ d.performAction() }) { Text(l) } } },
     ) { Text(d.visuals.message) }
 }
+
+/** Drop-in for [androidx.compose.material3.Icon]: the description for screen readers is in the app language too. */
+@Composable
+fun Icon(imageVector: androidx.compose.ui.graphics.vector.ImageVector, contentDescription: String?, modifier: Modifier = Modifier,
+         tint: Color = androidx.compose.material3.LocalContentColor.current) =
+    androidx.compose.material3.Icon(imageVector, contentDescription?.let(::tr), modifier, tint)

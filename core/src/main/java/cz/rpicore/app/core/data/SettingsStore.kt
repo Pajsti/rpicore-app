@@ -44,6 +44,11 @@ data class AppSettings(
     val volumeStep: Int = 5,
     val volumeTarget: VolumeTarget = VolumeTarget.AUTO,
     val mediaGraceMin: Int = 10,
+    // kamera na mobilních datech
+    /** Obraz a záznamy v menší kvalitě. */
+    val mobileSaver: Boolean = true,
+    /** Přednačítat sousední záznamy. */
+    val mobilePreload: Boolean = true,
     // oznámení
     val notificationsEnabled: Boolean = false,
     /** true = služba na popředí s trvalým oznámením (okamžitá upozornění); false = jen kontrola každých 15 min. */
@@ -84,6 +89,8 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
         val volStep = intPreferencesKey("vol_step")
         val volTarget = stringPreferencesKey("vol_target")
         val grace = intPreferencesKey("media_grace")
+        val mobSave = booleanPreferencesKey("mobile_saver")
+        val mobPre = booleanPreferencesKey("mobile_preload")
         val notifEn = booleanPreferencesKey("notif_en")
         val disCat = stringSetPreferencesKey("notif_disabled_cat")
         val muted = stringSetPreferencesKey("notif_muted_mod")
@@ -116,6 +123,8 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
         volumeStep = this[K.volStep] ?: 5,
         volumeTarget = enumOr(this[K.volTarget], VolumeTarget.AUTO),
         mediaGraceMin = this[K.grace] ?: 10,
+        mobileSaver = this[K.mobSave] ?: true,
+        mobilePreload = this[K.mobPre] ?: true,
         notificationsEnabled = this[K.notifEn] ?: false,
         disabledCategories = this[K.disCat] ?: emptySet(),
         mutedModules = this[K.muted] ?: emptySet(),
@@ -155,6 +164,8 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
             p[K.volStep] = n.volumeStep.coerceIn(1, 20)
             p[K.volTarget] = n.volumeTarget.name
             p[K.grace] = n.mediaGraceMin.coerceIn(0, 120)
+            p[K.mobSave] = n.mobileSaver
+            p[K.mobPre] = n.mobilePreload
             p[K.notifEn] = n.notificationsEnabled
             p[K.disCat] = n.disabledCategories
             p[K.muted] = n.mutedModules

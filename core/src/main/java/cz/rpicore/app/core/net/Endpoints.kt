@@ -21,7 +21,8 @@ data class Health(
     val skipped: String? = null, // důvod, proč se nezkouší (např. „není Wi-Fi“)
 )
 
-data class NetState(val connected: Boolean = true, val hasLan: Boolean = true, val vpn: Boolean = false)
+/** [mobile] = internet jde přes mobilní data (i pod VPN). */
+data class NetState(val connected: Boolean = true, val hasLan: Boolean = true, val vpn: Boolean = false, val mobile: Boolean = false)
 
 data class EndpointState(
     val mode: EndpointMode = EndpointMode.AUTO,

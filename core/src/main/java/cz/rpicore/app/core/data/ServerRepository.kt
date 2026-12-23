@@ -108,7 +108,7 @@ class ServerRepository(private val client: RpiClient, private val scope: Corouti
     } catch (e: RpiError) {
         failures++
         cz.rpicore.app.core.net.Redact.d("ServerRepository", "status failed: ${e.javaClass.simpleName}: ${e.message}")
-        _conn.value = ConnState.Offline(e.userMessage(), auth = e is RpiError.Unauthorized || e is RpiError.InvalidPassword || e is RpiError.Locked)
+        _conn.value = ConnState.Offline(if (e is RpiError.Timeout) "Spojení se přerušilo" else e.userMessage(), auth = e is RpiError.Unauthorized || e is RpiError.InvalidPassword || e is RpiError.Locked)
         null
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e

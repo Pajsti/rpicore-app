@@ -1,5 +1,6 @@
 package cz.rpicore.app.ui.screens
 
+import cz.rpicore.app.ui.i18n.Icon
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -91,7 +92,7 @@ fun SmartHomeScreen() = ConfigModulePage("smarthome") { cfg, running, actions, r
         Field("Hodnota", rv, { rv = it }, placeholder = "25")
         Field("Akce", ra, { ra = it }, placeholder = "ha:light/turn_on/light.obyvak", mono = true, hint = "ha:domain/service/entity · event:název · shell:příkaz")
         Button(onClick = { if (!running) actions.toast("Nejdřív spusť modul") else actions.run("shadd", "Pravidlo přidáno", onDone = { rules.reload(); rn = ""; re = ""; rv = ""; ra = "" }) {
-            g.api.call("smarthome", "add_rule", rn, re, ro, rv, ra, cls = UNSAFE_) } }) { Icon(Icons.Default.Add, null); Text("Přidat pravidlo") }
+            g.api.call("smarthome", "add_rule", rn, re, ro, rv, ra, cls = UNSAFE_) } }) { Icon(Icons.Default.Add, null); cz.rpicore.app.ui.components.Gap(); Text("Přidat pravidlo") }
     }
     confirm.Dialog()
 }
@@ -160,7 +161,7 @@ fun AutomationScreen() = ConfigModulePage("automation") { cfg, running, actions,
         }
         Field("Název", rn, { rn = it }); Field("Spouštěč", rt, { rt = it }, placeholder = "time:7:30", mono = true); Field("Akce", ra, { ra = it }, placeholder = "gpio:set:18:HIGH", mono = true)
         Button(enabled = running, onClick = { actions.run("ra", "Pravidlo přidáno", onDone = { rulesL.reload(); rn = ""; rt = ""; ra = "" }) { g.api.call("automation", "add_rule", rn, rt.trim(), ra.trim(), cls = UNSAFE_) } }) {
-            Icon(Icons.Default.Add, null); Text("Přidat pravidlo") }
+            Icon(Icons.Default.Add, null); cz.rpicore.app.ui.components.Gap(); Text("Přidat pravidlo") }
     }
 
     var sn by remember { mutableStateOf("") }; var sp by remember { mutableStateOf("") }; var pull by remember { mutableStateOf("up") }; var ht by remember { mutableStateOf("1000") }
@@ -185,7 +186,7 @@ fun AutomationScreen() = ConfigModulePage("automation") { cfg, running, actions,
             val p = sp.toIntOrNull()
             if (sn.isBlank() || p == null) { actions.toast("Vyplň název a pin"); return@Button }
             actions.run("sa", "Tlačítko přidáno", onDone = { swL.reload() }) { g.api.call("automation", "add_switch", sn, p, s1, s2, s3, sh, pull, ht.toIntOrNull() ?: 1000, cls = UNSAFE_) }
-        }) { Icon(Icons.Default.Add, null); Text("Přidat tlačítko") }
+        }) { Icon(Icons.Default.Add, null); cz.rpicore.app.ui.components.Gap(); Text("Přidat tlačítko") }
     }
     confirm.Dialog()
 }
