@@ -179,8 +179,24 @@ fun SystemScreen() {
 private fun PasswordCard(actions: Actions) {
     val g = LocalGraph.current
     var old by remember { mutableStateOf("") }; var n1 by remember { mutableStateOf("") }; var n2 by remember { mutableStateOf("") }
+    var which by remember { mutableStateOf("rpicore") }
+    val cfg = rememberLoad("webui-cfg") { g.api.config("webui").obj }
+    // An older server doesn't know the second password and would change the main one instead.
+    val hasGate = cfg.data?.get("gateway").bool == true && cfg.data?.containsKey("gateway_password_hash") == true
+    val gate = hasGate && which == "gateway"
+    val own = !cfg.data?.get("gateway_password_hash").str.isNullOrEmpty()
+    fun change(new: String) {
+        actions.run("pw", "Heslo změněno", refresh = false, onDone = {
+            if (gate) cfg.reload() else if (g.credentials.password != null) g.credentials.password = new
+            old = ""; n1 = ""; n2 = "" }) { g.api.changePassword(old, new, if (gate) "gateway" else "rpicore") }
+    }
     SectionCard("Zabezpečení", Icons.Default.Lock) {
-        Field("Současné heslo", old, { old = it }, password = true)
+        if (hasGate) Choice("Které heslo", listOf("rpicore" to "RPIcore", "gateway" to "Vstup z internetu"), which) { which = it }
+        if (gate) {
+            Note("Otevírá rozcestník, Pi-hole a WLED z internetu.")
+            Note(if (own) "Teď má vlastní heslo." else "Teď je stejné jako heslo RPIcore.")
+        }
+        Field(if (hasGate) "Současné heslo RPIcore" else "Současné heslo", old, { old = it }, password = true)
         Field("Nové heslo", n1, { n1 = it }, password = true, hint = "Aspoň 10 znaků")
         Field("Nové heslo znovu", n2, { n2 = it }, password = true)
         Buttons {
@@ -188,13 +204,11 @@ private fun PasswordCard(actions: Actions) {
                 when {
                     n1.length < 10 -> actions.toast("Nové heslo musí mít aspoň 10 znaků")
                     n1 != n2 -> actions.toast("Hesla se neshodují")
-                    else -> { val nw = n1
-                        actions.run("pw", "Heslo změněno", refresh = false, onDone = {
-                            if (g.credentials.password != null) g.credentials.password = nw
-                            old = ""; n1 = ""; n2 = "" }) { g.api.changePassword(old, nw) } }
+                    else -> change(n1)
                 }
             }) { Text("Změnit heslo") }
-            OutlinedButton(onClick = { actions.run("portal", refresh = false, onDone = { r -> actions.toast((r as? JsonObject)?.get("path").str?.let { "Portál zapsán: $it" } ?: "Hotovo") }) { g.api.portalUpdate() } }) {
+            if (gate && own) OutlinedButton(enabled = !actions.isBusy("pw"), onClick = { change("") }) { Text("Stejné jako RPIcore") }
+            else OutlinedButton(onClick = { actions.run("portal", refresh = false, onDone = { r -> actions.toast((r as? JsonObject)?.get("path").str?.let { "Portál zapsán: $it" } ?: "Hotovo") }) { g.api.portalUpdate() } }) {
                 Text("Přegenerovat portál") }
         }
     }

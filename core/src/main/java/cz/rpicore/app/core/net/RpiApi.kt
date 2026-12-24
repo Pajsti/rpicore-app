@@ -30,7 +30,9 @@ class RpiApi(val c: RpiClient) {
         when (action) { "fan", "mytail", "usb" -> READ; "reboot", "poweroff" -> UNSAFE; else -> IDEM },
         timeoutMs = if (action.startsWith("mytail") || action.startsWith("usb")) 75_000 else 30_000)
     suspend fun shell(cmd: String, timeoutMs: Long = 70_000) = c.post("/api/shell", jsonObjectOf("cmd" to cmd), UNSAFE, timeoutMs)
-    suspend fun changePassword(old: String, new: String) = c.post("/api/password", jsonObjectOf("old" to old, "new" to new), UNSAFE)
+    /** [target]: "rpicore", or "gateway" = the login in front of the start page, Pi-hole and WLED ("" = the same as RPIcore). */
+    suspend fun changePassword(old: String, new: String, target: String = "rpicore") =
+        c.post("/api/password", jsonObjectOf("old" to old, "new" to new, "target" to target), UNSAFE)
     suspend fun portalUpdate() = c.post("/api/portal/update", cls = UNSAFE)
     suspend fun config(module: String): JsonElement = c.get("/api/config/$module")
     suspend fun setConfig(module: String, values: Map<String, Any?>) = c.post("/api/config/$module", values.toJsonElement(), IDEM)
