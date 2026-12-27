@@ -86,6 +86,36 @@ object StatusDiff {
     }
 }
 
+/** Klíč má každý výpadek vlastní – se společným by se všechny další zahodily jako duplicita prvního. */
+fun outageEvent(since: Long, reason: String, now: Long) =
+    RpiEvent("down:$since", "client.server_down", Category.SERVER, true, "RPIcore nedostupný", reason, mergeGroup = "down", tsMs = now)
+
+/**
+ * Motion from `motion_count`, only for the time when the server doesn't push events. A pushed motion must not be
+ * reported a second time, so a count is compared only with one that was also read without push.
+ */
+class MotionPoll(private var count: Int?) {
+    private var stale = true
+    private var reportedAt = 0L
+
+    /** Push is on: it reports everything, including what happened while it was interrupted. */
+    @Synchronized
+    fun pushed() { stale = true }
+
+    @Synchronized
+    fun next(newCount: Int, push: Boolean, host: String, now: Long): RpiEvent? {
+        val ev = if (push || stale) null else StatusDiff.motion(count, newCount, host, now)
+        count = newCount
+        stale = push
+        if (ev != null) reportedAt = now
+        return ev
+    }
+
+    /** The push came back and repeats motions that were reported from the count in the meantime. */
+    @Synchronized
+    fun alreadyReported(e: RpiEvent) = e.category == Category.MOTION && e.tsMs <= reportedAt
+}
+
 /**
  * S-1 (`GET /api/events/stream`) – pokud server endpoint nemá (404), vrací [Unsupported] a služba jede na pollingu.
  * Formát dle NOTIFICATIONS §2: `id:`, `event:`, `data: {"ts","event","data"}`.
@@ -132,6 +162,15 @@ class SseEventSource(private val client: RpiClient) {
             java.time.LocalDateTime.parse(s.take(19)).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
         }.getOrNull()
 
+        /** Doba od vynechaného krmení nerozhoduje, proto [RpiEvent.tsMs] = teď; „kdy“ je v textu. */
+        private fun missedFeeding(key: String, type: String, d: kotlinx.serialization.json.JsonObject?, now: Long): RpiEvent {
+            val n = d["count"].int ?: 1
+            val at = runCatching { java.time.LocalDateTime.parse(d["last"].str.orEmpty()) }.getOrNull()
+                ?.format(java.time.format.DateTimeFormatter.ofPattern("d. M. H:mm"))
+            return RpiEvent(key, type, Category.FEEDER, true, if (n == 1) "Krmení se vynechalo" else "Vynechaná krmení: $n",
+                listOfNotNull(at?.let { if (n == 1) it else "naposledy $it" }, "krmítko v tu dobu neběželo").joinToString(" · "), "fishfeeder", now)
+        }
+
         /** Mapování serverové události na [RpiEvent] (NOTIFICATIONS §3). null = nezobrazovat (šum). */
         fun map(m: SseMessage, host: String, now: Long): RpiEvent? {
             val type = m.event.takeIf { it != "message" } ?: m.data["event"].str ?: return null
@@ -152,6 +191,7 @@ class SseEventSource(private val client: RpiClient) {
                 type == "camera.mode_changed" -> RpiEvent(key, type, Category.CAMERA_MODE, false, "Kamera: režim " + (if (d["mode"].str == "away") "Pryč" else "Doma"), "", "camera", now)
                 type == "fishfeeder.fed" -> { val r = d["result"].str ?: "ok"
                     RpiEvent(key, type, Category.FEEDER, r != "ok", if (r == "ok") "Nakrmeno" else "Krmení: $r", "Zdroj: ${d["source"].str.orEmpty()}", "fishfeeder", now) }
+                type == "fishfeeder.missed" -> missedFeeding(key, type, d, now)
                 type == "module.status_changed" -> { val mod = d["module"].str ?: return null; val n = d["new"].str
                     if (n == "error") RpiEvent(key, type, Category.MODULE_ERROR, true, "Modul $mod skončil chybou", "${d["old"].str} → $n", mod, now, "mod:$mod")
                     else RpiEvent(key, type, Category.MODULE_STATE, false, "Modul $mod: $n", "${d["old"].str} → $n", mod, now, "modstate:$mod") }

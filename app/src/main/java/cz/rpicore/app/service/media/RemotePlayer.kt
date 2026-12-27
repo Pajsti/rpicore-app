@@ -118,12 +118,12 @@ class RemotePlayer(
         val m = hub.ui.value.media
         val cur = if (m?.spotifyControl == true) 1 else m?.pos ?: 0
         return run {
-            when {
-                mediaItemIndex == cur || mediaItemIndex == C_INDEX_UNSET -> hub.seek(positionMs.coerceAtLeast(0) / 1000.0)
-                seekCommand == COMMAND_SEEK_TO_NEXT || seekCommand == COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> hub.next()
-                (seekCommand == COMMAND_SEEK_TO_PREVIOUS || seekCommand == COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM) && mediaItemIndex == cur - 1 -> hub.prev()
-                m?.spotifyControl == true -> if (mediaItemIndex > cur) hub.next() else hub.prev()
-                else -> hub.g.api.media("queue_play", mediaItemIndex, cls = RequestClass.IDEMPOTENT_WRITE).also { hub.g.server.refreshSoon() }
+            when (val a = seekAction(mediaItemIndex, cur, seekCommand, m?.spotifyControl == true)) {
+                SeekAction.Next -> hub.next()
+                SeekAction.Previous -> hub.prev()
+                SeekAction.InTrack -> hub.seek(positionMs.coerceAtLeast(0) / 1000.0)
+                is SeekAction.Play -> hub.g.api.media("queue_play", a.index, cls = RequestClass.IDEMPOTENT_WRITE).also { hub.g.server.refreshSoon() }
+                SeekAction.None -> Unit
             }
         }
     }
@@ -159,9 +159,30 @@ class RemotePlayer(
 
     override fun handleRelease(): ListenableFuture<*> = Futures.immediateVoidFuture()
 
-    private companion object {
-        const val C_TIME_UNSET = androidx.media3.common.C.TIME_UNSET
-        const val C_INDEX_UNSET = androidx.media3.common.C.INDEX_UNSET
+    internal sealed interface SeekAction {
+        data object Next : SeekAction
+        data object Previous : SeekAction
+        data object InTrack : SeekAction
+        data class Play(val index: Int) : SeekAction
+        data object None : SeekAction
+    }
+
+    internal companion object {
+        private const val C_TIME_UNSET = androidx.media3.common.C.TIME_UNSET
+        private const val C_INDEX_UNSET = androidx.media3.common.C.INDEX_UNSET
+
+        /**
+         * What a system button means. On the last song Media3 sends „další“ without a target ([C_INDEX_UNSET]);
+         * it goes to the server too, which goes on with the library.
+         */
+        fun seekAction(index: Int, cur: Int, command: Int, spotify: Boolean): SeekAction = when {
+            index != cur && (command == COMMAND_SEEK_TO_NEXT || command == COMMAND_SEEK_TO_NEXT_MEDIA_ITEM) -> SeekAction.Next
+            index == C_INDEX_UNSET -> SeekAction.None
+            index == cur -> SeekAction.InTrack
+            index == cur - 1 && (command == COMMAND_SEEK_TO_PREVIOUS || command == COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM) -> SeekAction.Previous
+            spotify -> if (index > cur) SeekAction.Next else SeekAction.Previous
+            else -> SeekAction.Play(index)
+        }
     }
 }
 

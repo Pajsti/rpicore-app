@@ -17,7 +17,7 @@ data class StoredEvent(
 
 @Serializable
 private data class StoreFile(val events: List<StoredEvent> = emptyList(), val lastEventId: Long? = null, val motionCount: Int? = null,
-                             val lastFeedTs: String? = null, val lastHostname: String? = null)
+                             val lastFeedTs: String? = null, val lastHostname: String? = null, val outageSince: Long? = null)
 
 /**
  * Historie událostí (posledních [MAX]) + stav pro resume/resync (NOTIFICATIONS §5.1).
@@ -32,6 +32,8 @@ class EventStore(context: Context) {
     val lastEventId get() = data.lastEventId
     val motionCount get() = data.motionCount
     val lastFeedTs get() = data.lastFeedTs
+    /** Začátek ohlášeného výpadku, který ještě trvá – přežije i ukončení appky systémem. */
+    val outageSince get() = data.outageSince
     val keys: List<String> get() = data.events.map { it.key }
 
     @Synchronized
@@ -46,6 +48,13 @@ class EventStore(context: Context) {
     fun setCursor(lastEventId: Long? = data.lastEventId, motionCount: Int? = data.motionCount, lastFeedTs: String? = data.lastFeedTs) {
         if (lastEventId == data.lastEventId && motionCount == data.motionCount && lastFeedTs == data.lastFeedTs) return
         data = data.copy(lastEventId = lastEventId, motionCount = motionCount, lastFeedTs = lastFeedTs)
+        save()
+    }
+
+    @Synchronized
+    fun setOutage(since: Long?) {
+        if (since == data.outageSince) return
+        data = data.copy(outageSince = since)
         save()
     }
 

@@ -52,7 +52,7 @@ class EventService : Service() {
     private var leaseInterval = 0L
     private var started = false
     @Volatile private var sseActive = false
-    private var lastMotionCount: Int? = null
+    private lateinit var motionPoll: MotionPoll
     private var recordingSince: Long? = null
     private var offlineSince: Long? = null
     private var outageNotified = false
@@ -79,7 +79,8 @@ class EventService : Service() {
     }
 
     private fun run() {
-        lastMotionCount = g.eventStore.motionCount
+        motionPoll = MotionPoll(g.eventStore.motionCount)
+        g.eventStore.outageSince?.let { offlineSince = it; outageNotified = true }
         g.notifier.policy.preloadSeen(g.eventStore.keys)
         val base = g.settings.current.pollIntervalSec * 1000L
         setLease(base)
@@ -141,6 +142,7 @@ class EventService : Service() {
                 if (outageNotified) g.notifier.handle(RpiEvent("up:$now", "client.server_up", Category.SERVER, false,
                     "RPIcore je opět dostupný", g.endpoints.state.value.active?.let { "Přes ${it.label}" } ?: ""))
                 offlineSince = null; outageNotified = false; authNotified = false
+                g.eventStore.setOutage(null)
                 getSystemService(NotificationManager::class.java).cancel("down".hashCode())
             }
             is ConnState.Offline -> {
@@ -153,8 +155,8 @@ class EventService : Service() {
                     delay(OUTAGE_MS)
                     if (offlineSince == since && !outageNotified && g.server.conn.value is ConnState.Offline) {
                         outageNotified = true
-                        g.notifier.handle(RpiEvent("down", "client.server_down", Category.SERVER, true, "RPIcore nedostupný",
-                            (g.server.conn.value as? ConnState.Offline)?.message ?: "", mergeGroup = "down", tsMs = System.currentTimeMillis()))
+                        g.eventStore.setOutage(since)
+                        g.notifier.handle(outageEvent(since, (g.server.conn.value as? ConnState.Offline)?.message ?: "", System.currentTimeMillis()))
                     }
                 }
             }
@@ -174,10 +176,9 @@ class EventService : Service() {
                     val info = g.api.cameraStatus()
                     val count = info["motion_count"].int
                     if (count != null) {
-                        StatusDiff.motion(lastMotionCount, count, s.host.hostname, System.currentTimeMillis())?.let { ev ->
+                        motionPoll.next(count, sseActive, s.host.hostname, System.currentTimeMillis())?.let { ev ->
                             g.notifier.handle(ev, latestSnapshot())
                         }
-                        lastMotionCount = count
                         g.eventStore.setCursor(motionCount = count)
                     }
                     val rec = info["is_recording"].bool == true
@@ -210,6 +211,7 @@ class EventService : Service() {
                 sse.run(g.eventStore.lastEventId, onOpen = {
                     // Dřív se push počítal za aktivní až s první událostí → v klidu oznámení tvrdilo „kontrola á 120 s“.
                     if (!sseActive) { sseActive = true; Redact.d(TAG, "S-1 SSE aktivní"); if (!fastMode) setLease(idleLease()); updateServiceText() }
+                    motionPoll.pushed()
                     backoff = 1_000L
                 }) { m ->
                     val last = g.eventStore.lastEventId
@@ -218,7 +220,7 @@ class EventService : Service() {
                         g.server.refreshSoon()
                     }
                     m.id?.let { g.eventStore.setCursor(lastEventId = it) }
-                    SseEventSource.map(m, host, System.currentTimeMillis())?.let { ev ->
+                    SseEventSource.map(m, host, System.currentTimeMillis())?.takeUnless(motionPoll::alreadyReported)?.let { ev ->
                         g.notifier.handle(ev, ev.imagePath?.let { serverImage(it) })
                     }
                     if (m.event.startsWith("fishfeeder.") || m.event.startsWith("module.")) g.server.refreshSoon()
@@ -255,6 +257,7 @@ class EventService : Service() {
     override fun onDestroy() {
         lease?.close()
         scope.cancel()
+        g.eventStore.setOutage(null) // vypnuté hlídání; ukončení systémem sem nedojde
         g.notifier.clearFeeding(); g.notifier.clearRecording()
         super.onDestroy()
     }
