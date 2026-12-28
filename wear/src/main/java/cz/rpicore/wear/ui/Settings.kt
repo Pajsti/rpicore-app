@@ -52,7 +52,7 @@ fun SettingsScreen() {
         when (t) {
             "pw" -> actions.run("pw", "Přihlášeno", onDone = { g.server.refreshSoon() }) { g.client.login(text) }
             else -> {
-                val v = CleartextPolicy.validateBase(text)
+                val v = CleartextPolicy.validateBase(text, if (t == "wled") null else CleartextPolicy.RPICORE_PORT)
                 if (v.isFailure) actions.fail(v.exceptionOrNull()?.message ?: "Neplatná adresa")
                 else scope.launch {
                     val url = v.getOrThrow().toString().trimEnd('/')

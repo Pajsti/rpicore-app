@@ -1,5 +1,7 @@
 package cz.rpicore.app.core.net
 
+import cz.rpicore.app.core.model.Perm
+
 /** Chybový model (ARCHITECTURE §5.3). Server vrací chyby modulů s HTTP 200 + {"ok":false}. */
 sealed class RpiError(message: String) : Exception(message) {
     /** Žádný endpoint není dostupný / spojení selhalo před odesláním. */
@@ -14,7 +16,7 @@ sealed class RpiError(message: String) : Exception(message) {
     /** Uložené heslo server odmítl – nic dalšího nezkoušet (ochrana proti zámku 5/300 s). */
     class InvalidPassword : RpiError("Server odmítl heslo")
 
-    class Forbidden(val perm: String?) : RpiError("Nemáš oprávnění${perm?.let { ": $it" } ?: ""}")
+    class Forbidden(val perm: String?) : RpiError("Nemáš oprávnění${perm?.let { ": " + (Perm.LABELS[it] ?: it) } ?: ""}")
 
     class Locked(val untilMs: Long) : RpiError("Přihlášení dočasně zablokováno (příliš mnoho pokusů)")
 

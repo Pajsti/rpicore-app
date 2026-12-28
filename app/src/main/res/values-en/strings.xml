@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">RPIcore</string>
+    <string name="widget_climate">RPIcore – climate</string>
+    <string name="widget_media">RPIcore – media</string>
+    <string name="widget_feeder">RPIcore – feeder</string>
+    <string name="widget_wled">RPIcore – LED strip</string>
+    <string name="widget_overview">RPIcore – overview</string>
     <string name="widget_climate_desc">Climate – temperature, humidity, pressure</string>
     <string name="widget_media_desc">Media – now playing and controls</string>
     <string name="widget_feeder_desc">Fish feeder – next feeding</string>

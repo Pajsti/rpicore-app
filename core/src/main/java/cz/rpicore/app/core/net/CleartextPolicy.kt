@@ -41,11 +41,18 @@ object CleartextPolicy {
     private fun isPrivateV6(h: String): Boolean =
         h == "::1" || h.startsWith("fe80:") || h.startsWith("fd") || h.startsWith("fc") // ULA vč. Tailscale fd7a:115c:a1e0::/48
 
+    /** Port, na kterém běží RPIcore – doplní se k holé adrese („192.168.1.50“). */
+    const val RPICORE_PORT = 8888
+
     /** Validace URL zadané uživatelem. Vrací normalizovaný základ (bez cesty) nebo chybovou hlášku. */
-    fun validateBase(input: String): Result<HttpUrl> {
+    fun validateBase(input: String, defaultPort: Int? = null): Result<HttpUrl> {
         var s = input.trim()
         if (s.isEmpty()) return Result.failure(IllegalArgumentException("Zadej adresu"))
-        if (!s.contains("://")) s = "http://$s"
+        if (!s.contains("://")) {
+            val host = s.substringBefore('/')
+            if (defaultPort != null && !Regex(":\\d+$").containsMatchIn(host)) s = "$host:$defaultPort"
+            s = "http://$s"
+        }
         val url = s.toHttpUrlOrNull() ?: return Result.failure(IllegalArgumentException("Neplatná adresa"))
         if (!isAllowed(url)) return Result.failure(
             IllegalArgumentException("Nešifrované http:// je povoleno jen pro lokální síť a Tailscale – použij https://"))

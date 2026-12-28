@@ -148,7 +148,7 @@ internal fun whenStr(iso: String?): String {
         cz.rpicore.app.core.model.PiTime.today() -> "dnes " + t.format(HM)
         cz.rpicore.app.core.model.PiTime.today().plusDays(1) -> "zítra " + t.format(HM)
         cz.rpicore.app.core.model.PiTime.today().minusDays(1) -> "včera " + t.format(HM)
-        else -> t.format(DateTimeFormatter.ofPattern("d. M. H:mm"))
+        else -> t.format(I18n.dayFormat())
     }
 }
 internal fun f1(v: Double?) = v?.let { String.format(I18n.locale, "%.1f", it) } ?: "–"

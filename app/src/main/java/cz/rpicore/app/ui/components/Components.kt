@@ -175,8 +175,8 @@ enum class NoteKind { INFO, WARN, ERR, OK }
 @Composable
 fun KeyValue(key: String, value: String, mono: Boolean = false) {
     Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-        Text(key, Modifier.width(120.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, fontFamily = if (mono) FontFamily.Monospace else null)
+        Text(key, Modifier.width(120.dp).padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value.ifBlank { "—" }, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, fontFamily = if (mono) FontFamily.Monospace else null)
     }
 }
 
@@ -231,13 +231,15 @@ fun ToggleRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, subt
 fun Field(
     label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier,
     hint: String? = null, number: Boolean = false, password: Boolean = false, mono: Boolean = false,
-    singleLine: Boolean = true, placeholder: String? = null, enabled: Boolean = true,
+    singleLine: Boolean = true, placeholder: String? = null, enabled: Boolean = true, uri: Boolean = false,
 ) {
     OutlinedTextField(
         value, onChange, modifier.fillMaxWidth(), label = { Text(label) }, enabled = enabled,
         supportingText = hint?.let { { Text(it) } }, singleLine = singleLine,
         placeholder = placeholder?.let { { Text(it) } },
-        keyboardOptions = KeyboardOptions(keyboardType = when { number -> KeyboardType.Number; password -> KeyboardType.Password; else -> KeyboardType.Text }),
+        // Bez automatických oprav: z „http“ dělaly „https“ a měnily příkazy, cesty i názvy.
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false,
+            keyboardType = when { number -> KeyboardType.Number; password -> KeyboardType.Password; uri -> KeyboardType.Uri; else -> KeyboardType.Text }),
         visualTransformation = if (password) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
         textStyle = if (mono) MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace) else MaterialTheme.typography.bodyLarge,
     )
@@ -306,6 +308,9 @@ class ConfirmState {
 
 @Composable fun rememberConfirm() = remember { ConfirmState() }
 
+/** Prázdné řádky na konci výpisu (i před značkou konce dat z [I18n.raw]). */
+private val OUTPUT_TAIL = Regex("\\s+(?=\\uE001*$)")
+
 @Composable
 fun OutputDialog(title: String, text: String, onDismiss: () -> Unit, extra: (@Composable () -> Unit)? = null) {
     AlertDialog(
@@ -313,7 +318,7 @@ fun OutputDialog(title: String, text: String, onDismiss: () -> Unit, extra: (@Co
         text = {
             Column {
                 androidx.compose.foundation.text.selection.SelectionContainer {
-                    Text(text, Modifier.fillMaxWidth().heightIn(max = 420.dp)
+                    Text(text.replace(OUTPUT_TAIL, ""), Modifier.fillMaxWidth().heightIn(max = 420.dp)
                         .background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.small)
                         .verticalScroll(rememberScrollState()).padding(10.dp),
                         fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)

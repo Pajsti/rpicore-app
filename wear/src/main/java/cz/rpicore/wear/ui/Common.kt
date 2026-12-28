@@ -225,7 +225,7 @@ fun uptime(s: Long): String {
 fun mmss(sec: Double): String { val s = sec.toLong(); return "%d:%02d".format(s / 60, s % 60) }
 
 private val HM = java.time.format.DateTimeFormatter.ofPattern("H:mm")
-private val DHM = java.time.format.DateTimeFormatter.ofPattern("d. M. H:mm")
+private val DHM get() = cz.rpicore.app.core.i18n.I18n.dayFormat()
 
 /** ISO čas serveru → „dnes 8:00“ / „zítra 8:00“ / „3. 12. 8:00“. */
 fun fmtWhen(iso: String?): String {

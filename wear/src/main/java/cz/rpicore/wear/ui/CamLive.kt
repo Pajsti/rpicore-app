@@ -182,11 +182,11 @@ fun MotionScreen(go: (String) -> Unit) {
         val clips = all.filter { it.kind == CamItem.Kind.CLIP }
         // Pohyb = klip; snímky bez klipu (detekce bez nahrávání) jsou také pohyb.
         val events = (clips.map { it to CamFiles.snapshotFor(it, snaps) } +
-            snaps.filter { s -> clips.none { s.startMs in (it.startMs - 2_000)..it.endMs } }.map { null to it })
-            .sortedByDescending { (c, s) -> c?.startMs ?: s!!.startMs }
+            snaps.filter { s -> clips.none { s.atMs in (it.atMs - 2_000)..it.endMs } }.map { null to it })
+            .sortedByDescending { (c, s) -> c?.atMs ?: s!!.atMs }
         if (events.isEmpty()) item { Note("Zatím žádný pohyb") }
         events.take(shown).forEach { (clip, snap) ->
-            val t = (clip ?: snap!!).startMs
+            val t = (clip ?: snap!!).atMs
             item {
                 ActionButton(fmtEpochMs(t), if (clip != null) Icons.Default.PlayArrow else Icons.Default.Videocam,
                     secondary = clip?.let { "klip · ${it.sizeStr}" } ?: "jen snímek") {
@@ -255,7 +255,7 @@ fun ClipScreen() {
         contentAlignment = Alignment.Center) {
         frame?.let { Image(it, "Záznam pohybu", Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
         Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp, start = 30.dp, end = 30.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(fmtEpochMs((clip ?: snap)?.startMs ?: 0), style = MaterialTheme.typography.labelSmall, color = Color.White)
+            Text(fmtEpochMs((clip ?: snap)?.atMs ?: 0), style = MaterialTheme.typography.labelSmall, color = Color.White)
             status?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.8f), textAlign = TextAlign.Center) }
         }
         if (frame == null && status == null) Spinner()

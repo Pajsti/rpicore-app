@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import cz.rpicore.app.core.model.ModStatus
+import cz.rpicore.app.core.model.Modules
 import cz.rpicore.app.core.model.Perm
 import cz.rpicore.app.core.model.Status
 import cz.rpicore.app.ui.components.Buttons
@@ -87,7 +88,9 @@ object Pages {
     private val byModule = all.filter { it.module != null }.associateBy { it.module!! }
 
     fun forModule(name: String) = byModule[name]
-    fun moduleTitle(name: String) = byModule[name]?.title ?: all.firstOrNull { it.route == name }?.title ?: if (name == "webui") "Web UI" else name
+    /** What a module without its own screen does. */
+    fun moduleDesc(name: String, s: Status?) = if (name == "webui") "Ovládací panel v prohlížeči" else s?.module(name)?.description?.takeIf { it.isNotBlank() }
+    fun moduleTitle(name: String) = byModule[name]?.title ?: all.firstOrNull { it.route == name }?.title ?: Modules.title(name)
     fun moduleIcon(name: String) = byModule[name]?.icon ?: if (name == "webui") Icons.Default.Dns else Icons.Default.Hub
     fun moduleRoute(name: String) = byModule[name]?.route ?: "module/$name"
 

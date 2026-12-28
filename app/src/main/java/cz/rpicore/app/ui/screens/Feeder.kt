@@ -77,7 +77,7 @@ fun FeederScreen() {
         val h = hist.data.orEmpty()
         if (h.isEmpty()) Empty(if (running) "Zatím žádné krmení" else "Modul neběží")
         h.forEach { r ->
-            ListRow(fmtWhen(r.ts), if (r.result == "vynecháno") "krmítko v tu dobu neběželo" else "${r.source} · ${r.cycles ?: "?"} cyklů", if (r.result == "ok") Icons.Default.Check else Icons.Default.Warning,
+            ListRow(fmtWhen(r.ts), if (r.result == "vynecháno") "krmítko v tu dobu neběželo" else listOfNotNull(r.source, r.cycles?.let { plural(it, "cyklus", "cykly", "cyklů") }).joinToString(" · "), if (r.result == "ok") Icons.Default.Check else Icons.Default.Warning,
                 iconTint = if (r.result == "ok") LocalSemantic.current.ok else LocalSemantic.current.err) {
                 Badge(r.result, if (r.result == "ok") LocalSemantic.current.ok else LocalSemantic.current.err)
             }

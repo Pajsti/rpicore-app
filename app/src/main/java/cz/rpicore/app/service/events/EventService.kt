@@ -25,6 +25,7 @@ import cz.rpicore.app.core.json.objects
 import cz.rpicore.app.core.json.str
 import cz.rpicore.app.core.model.Perm
 import cz.rpicore.app.core.model.Status
+import cz.rpicore.app.core.net.EndpointId
 import cz.rpicore.app.core.net.RpiError
 import cz.rpicore.app.core.net.Redact
 import kotlinx.coroutines.CancellationException
@@ -39,6 +40,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -110,7 +112,7 @@ class EventService : Service() {
             var prev: cz.rpicore.app.core.net.EndpointId? = null
             g.endpoints.state.map { it.active }.distinctUntilChanged().collect { a ->
                 if (prev != null && a != null && a != prev) g.notifier.handle(RpiEvent("ep:$a:${System.currentTimeMillis()}", "client.endpoint",
-                    Category.ENDPOINT, false, "Připojeno přes ${a.label}", "Aktivní endpoint se změnil"))
+                    Category.ENDPOINT, false, "Připojeno přes ${via(a)}", "Aplikace přepnula adresu serveru"))
                 if (a != null) prev = a
                 updateServiceText()
             }
@@ -118,7 +120,7 @@ class EventService : Service() {
         // 4) Kamera (pohyb + nahrávání) – jen když to dává smysl
         scope.launch { cameraLoop() }
         // 5) S-1 SSE, pokud ho server má
-        scope.launch { sseLoop() }
+        scope.launch { sseWatch() }
         // 6) Reakce na změnu nastavení
         scope.launch {
             g.settings.flow.map { Triple(it.notificationsEnabled && it.eventServiceEnabled, it.pollIntervalSec, 0) }.distinctUntilChanged().collect { (en, _, _) ->
@@ -144,12 +146,14 @@ class EventService : Service() {
         updateServiceText()
     }
 
+    private fun via(id: EndpointId) = if (id == EndpointId.LOCAL) "lokální adresu" else "Tailscale"
+
     private fun onConn(c: ConnState) {
         val now = System.currentTimeMillis()
         when (c) {
             is ConnState.Online -> {
                 if (outageNotified) g.notifier.handle(RpiEvent("up:$now", "client.server_up", Category.SERVER, false,
-                    "RPIcore je opět dostupný", g.endpoints.state.value.active?.let { "Přes ${it.label}" } ?: ""))
+                    "RPIcore je opět dostupný", g.endpoints.state.value.active?.let { "Přes ${via(it)}" } ?: ""))
                 offlineSince = null; outageNotified = false; authNotified = false
                 g.eventStore.setOutage(null)
                 getSystemService(NotificationManager::class.java).cancel("down".hashCode())
@@ -216,6 +220,17 @@ class EventService : Service() {
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = 2 })
     }.getOrNull()
 
+    /** Stream patří k jedné adrese. Po přepnutí nebo změně serveru se naváže znovu, jinak by dál poslouchal ten předchozí. */
+    private suspend fun sseWatch() =
+        g.endpoints.state.map { s -> s.active?.let { s.configs[it]?.base } }.distinctUntilChanged().collectLatest { base ->
+            if (base != null) try { sseLoop() } finally { if (!closed) sseEnded() }
+        }
+
+    private fun sseEnded() {
+        if (!sseActive) return
+        sseActive = false; _push.value = null; if (!fastMode) setLease(idleLease()); updateServiceText()
+    }
+
     private suspend fun sseLoop() {
         // Události mají místní čas Pi a jeho pásmo přijde až se stavem.
         withTimeoutOrNull(10_000) { g.server.status.first { it != null } }
@@ -249,7 +264,7 @@ class EventService : Service() {
                 continue
             } catch (e: RpiError) { Redact.d(TAG, "sse: ${e.message}")
             } catch (e: Exception) { Redact.d(TAG, "sse: ${e.javaClass.simpleName}") }
-            if (sseActive) { sseActive = false; _push.value = null; if (!fastMode) setLease(idleLease()); updateServiceText() }
+            sseEnded()
             delay(backoff + (0..500).random())
             backoff = (backoff * 2).coerceAtMost(30_000L)
         }

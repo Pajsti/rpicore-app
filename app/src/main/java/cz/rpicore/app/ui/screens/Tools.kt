@@ -61,7 +61,7 @@ fun DevScreen() = ConfigModulePage("dev") { cfg, running, actions, reload ->
     SectionCard("HTTP souborový server", Icons.Default.Public) {
         ToggleRow("Zapnuto", en, { en = it }, "Port $port")
         Field("Kořenová složka", root, { root = it }); Field("Port", port, { port = it.filter(Char::isDigit) }, number = true)
-        Button(onClick = { actions.run("http", "Uloženo – restartuj modul") { g.api.setConfig("dev", mapOf("http.enabled" to en, "http.root_dir" to root, "http.port" to (port.toIntOrNull() ?: 8000))) } }) { Text("Uložit") }
+        Button(onClick = { actions.run("http", "Uloženo – restartuj modul") { g.api.setConfig("dev", mapOf("http.enabled" to en, "http.root_dir" to root, "http.port" to (port.toIntOrNull() ?: 8000.also { port = "$it" }))) } }) { Text("Uložit") }
     }
     SectionCard("Skripty (~/scripts)", Icons.Default.Code) {
         val l = scripts.data.orEmpty()
@@ -71,8 +71,9 @@ fun DevScreen() = ConfigModulePage("dev") { cfg, running, actions, reload ->
                 FilledTonalButton(enabled = !actions.isBusy("run:$s"), onClick = { confirm.ask("Spustit ${raw(s)}?", "Skript poběží na Raspberry Pi.", danger = false) {
                     actions.toast("Spouštím ${raw(s)}…")
                     actions.run("run:$s", refresh = false, onDone = { r -> val o = (r as? JsonElement).obj
-                        out = raw(s) to raw(o?.get("stdout").str.orEmpty() + (o?.get("stderr").str?.takeIf { it.isNotBlank() }?.let { "\n--- stderr ---\n$it" } ?: "") +
-                            "\n\nexit ${o?.get("exit_code").str} · ${o?.get("duration_ms").str} ms") }) { g.api.call("dev", "run_script", s, cls = UNSAFE_, timeoutMs = 120_000) }
+                        out = raw(s) to raw(listOfNotNull(o?.get("stdout").str?.trimEnd()?.ifBlank { null },
+                            o?.get("stderr").str?.trimEnd()?.ifBlank { null }?.let { "--- stderr ---\n$it" },
+                            "exit ${o?.get("exit_code").str} · ${o?.get("duration_ms").str} ms").joinToString("\n\n")) }) { g.api.call("dev", "run_script", s, cls = UNSAFE_, timeoutMs = 120_000) }
                 } }) { Icon(Icons.Default.PlayArrow, null); cz.rpicore.app.ui.components.Gap(); Text("Spustit") }
             }
         }
@@ -83,7 +84,7 @@ fun DevScreen() = ConfigModulePage("dev") { cfg, running, actions, reload ->
         if (l.isEmpty()) Empty("Žádné procesy")
         l.forEach { p ->
             val n = p["name"].str.orEmpty(); val on = p["running"].bool == true
-            ListRow(raw(n), raw(p["cmd"].str), Icons.Default.Terminal, iconTint = if (on) LocalSemantic.current.ok else LocalSemantic.current.muted) {
+            ListRow(raw(n), raw(p["cmd"].str) + if (on) " · běží" else " · stojí", Icons.Default.Terminal, iconTint = if (on) LocalSemantic.current.ok else LocalSemantic.current.muted) {
                 TextButton(onClick = { actions.run("out:$n", refresh = false, onDone = { r -> out = "Výstup: ${raw(n)}" to raw((r as? JsonElement).strings().joinToString("\n")).ifBlank { "(prázdné)" } }) {
                     g.api.call("dev", "get_process_output", n, 200) } }) { Text("Výstup") }
                 if (on) TextButton(onClick = { confirm.ask("Zastavit proces ${raw(n)}?") { actions.run("stop:$n", "Zastaveno", onDone = { procs.reload() }) { g.api.call("dev", "stop_process", n, cls = IDEMP) } } }) {
@@ -93,7 +94,7 @@ fun DevScreen() = ConfigModulePage("dev") { cfg, running, actions, reload ->
         Divider()
         Field("Název", pn, { pn = it }); Field("Příkaz", pc, { pc = it }, mono = true)
         Button(enabled = running, onClick = { confirm.ask("Spustit proces?", raw(pc), danger = false) {
-            actions.run("start", "Proces spuštěn", onDone = { procs.reload() }) { g.api.call("dev", "start_process", pn, pc, cls = UNSAFE_) } } }) {
+            actions.run("start", "Proces spuštěn", onDone = { pn = ""; pc = ""; procs.reload() }) { g.api.call("dev", "start_process", pn.trim(), pc.trim(), cls = UNSAFE_) } } }) {
             Icon(Icons.Default.PlayArrow, null); cz.rpicore.app.ui.components.Gap(); Text("Spustit proces") }
     }
     confirm.Dialog()
@@ -103,7 +104,7 @@ fun DevScreen() = ConfigModulePage("dev") { cfg, running, actions, reload ->
 // ---------------------------------------------------------------- Monitor (utility)
 
 @OptIn(ExperimentalLayoutApi::class)
-private fun gb(mb: Double?) = if ((mb ?: 0.0) >= 1000) fmt(mb!! / 1000, 1, " GB") else fmt(mb, 0, " MB")
+private fun gb(mb: Double?) = if ((mb ?: 0.0) >= 1024) fmt(mb!! / 1024, 1, " GB") else fmt(mb, 0, " MB")
 
 @Composable
 fun UtilityScreen() {
@@ -116,14 +117,14 @@ fun UtilityScreen() {
     val x = st.stats
     TileGrid(listOf(
         { m -> StatTile(Icons.Default.Memory, "CPU", fmt(x.cpuPercent, 0, " %"), "", x.cpuPercent, levelColor(x.cpuPercent, 70.0, 90.0), m) },
-        { m -> StatTile(Icons.Default.Thermostat, "Teplota", fmt(x.cpuTemp, 1, " °C"), "", x.cpuTemp, levelColor(x.cpuTemp, 65.0, 80.0), m) },
+        { m -> StatTile(Icons.Default.Thermostat, "Teplota", fmt(x.cpuTemp?.takeIf { it > 0 }, 1, " °C"), "", x.cpuTemp, levelColor(x.cpuTemp, 65.0, 80.0), m) },
         { m -> StatTile(Icons.Default.Dns, "RAM", fmt(x.ramPercent, 0, " %"), "", x.ramPercent, levelColor(x.ramPercent, 75.0, 90.0), m) },
         { m -> StatTile(Icons.Default.Wifi, "Síť od startu", "↓ " + gb(x.netRecvMb), "↑ " + gb(x.netSentMb), null, LocalSemantic.current.accent2, m) },
     ))
     if (!st.can(Perm.CONFIG)) return
     val running = st.running("utility")
     val cfgL = rememberLoad("cfg") { g.api.config("utility").obj ?: JsonObject(emptyMap()) }
-    val jobs = rememberLoad("jobs", enabled = running) { g.api.call("utility", "list_jobs").objects() }
+    val jobs = rememberLoad("jobs", enabled = running && st.can(Perm.MODULES)) { g.api.call("utility", "list_jobs").objects() }
     val confirm = rememberConfirm()
     cfgL.data?.let { cfg -> key(cfgL.version) {
         val thr = cfg["throttle"].obj
@@ -139,20 +140,20 @@ fun UtilityScreen() {
             Field("CPU %", cpu, { cpu = it.filter(Char::isDigit) }, number = true); Field("RAM %", ram, { ram = it.filter(Char::isDigit) }, number = true)
             Field("Teplota °C", temp, { temp = it.filter(Char::isDigit) }, number = true); Field("Interval měření (s)", iv, { iv = it.filter(Char::isDigit) }, number = true)
             Button(onClick = { actions.run("thr", "Uloženo") { g.api.setConfig("utility", mapOf("throttle.enabled" to en, "throttle.auto_stop" to auto,
-                "throttle.cpu_threshold" to (cpu.toIntOrNull() ?: 90), "throttle.ram_threshold" to (ram.toIntOrNull() ?: 92),
-                "throttle.temp_threshold" to (temp.toIntOrNull() ?: 80), "monitor_interval" to (iv.toIntOrNull() ?: 10).coerceAtLeast(1))) } }) { Text("Uložit") }
+                "throttle.cpu_threshold" to (cpu.toIntOrNull() ?: 90.also { cpu = "$it" }), "throttle.ram_threshold" to (ram.toIntOrNull() ?: 92.also { ram = "$it" }),
+                "throttle.temp_threshold" to (temp.toIntOrNull() ?: 80.also { temp = "$it" }), "monitor_interval" to (iv.toIntOrNull() ?: 10.also { iv = "$it" }).coerceAtLeast(1))) } }) { Text("Uložit") }
         }
         ClimateSettings(cfg["climate"].obj, st.climate, running, actions)
     } }
     var n by remember { mutableStateOf("") }; var sch by remember { mutableStateOf("") }; var cmd by remember { mutableStateOf("") }
-    SectionCard("Plánované úlohy", Icons.Default.Schedule) {
+    if (st.can(Perm.MODULES)) SectionCard("Plánované úlohy", Icons.Default.Schedule) {
         val l = jobs.data.orEmpty()
         if (l.isEmpty()) Empty(if (running) "Žádné úlohy" else "Modul neběží")
         l.forEach { j ->
             val id = j["id"].str
             ListRow(raw("${j["name"].str} · ${j["cron"].str}"), raw(j["command"].str) + (j["run_count"].int?.takeIf { it > 0 }?.let { " · ${it}×" } ?: ""), Icons.Default.Schedule) {
                 Switch(j["enabled"].bool == true, { v -> actions.run("jt:$id", refresh = false, onDone = { jobs.reload() }) { g.api.call("utility", "toggle_job", id, v, cls = IDEMP) } })
-                SmallIconButton(Icons.Default.Delete, "Smazat", { confirm.ask("Smazat úlohu?") { actions.run("jd", "Smazáno", onDone = { jobs.reload() }) { g.api.call("utility", "remove_job", id, cls = IDEMP) } } })
+                SmallIconButton(Icons.Default.Delete, "Smazat", { confirm.ask("Smazat úlohu?", raw(j["name"].str)) { actions.run("jd", "Smazáno", onDone = { jobs.reload() }) { g.api.call("utility", "remove_job", id, cls = IDEMP) } } })
             }
         }
         Divider()
@@ -182,21 +183,22 @@ fun CastScreen() {
     var out by remember { mutableStateOf<String?>(null) }
     if (st.module("googlecast").status == cz.rpicore.app.core.model.ModStatus.ERROR && st.can(Perm.CONSOLE)) SectionCard {
         Note("Modul hlásí chybu – nejčastěji chybí knihovna pychromecast.", NoteKind.WARN)
-        Button(enabled = !actions.isBusy("inst"), onClick = { actions.toast("Instaluji…")
+        Button(enabled = !actions.isBusy("inst"), onClick = { actions.toast("Instaluji… na malém RPi to trvá i několik minut.")
             actions.run("inst", refresh = false, onDone = { r -> val o = r as? JsonObject
                 out = if (o?.get("exit_code").int == 0) "Hotovo – restartuj modul Google Cast." else raw(o?.get("stdout").str ?: o?.get("stderr").str ?: o?.get("error").str) }) {
-                g.api.shell("~/.rpicore-venv/bin/pip install pychromecast zeroconf 2>&1 | tail -5", 180_000) } }) { Text("Nainstalovat pychromecast") }
+                g.api.shell("~/.rpicore-venv/bin/pip install pychromecast zeroconf 2>&1 | tail -5", 910_000) } }) { Text("Nainstalovat pychromecast") }
     }
-    SectionCard("Zařízení", Icons.Default.Cast, actions = { if (running) TextButton(enabled = !actions.isBusy("disc"), onClick = { actions.toast("Hledám zařízení (~10 s)…")
+    SectionCard("Zařízení v síti", Icons.Default.Cast, actions = { if (running) TextButton(enabled = !actions.isBusy("disc"), onClick = { actions.toast("Hledám zařízení (~10 s)…")
         actions.run("disc", refresh = false, onDone = { devs.reload() }) { g.api.call("googlecast", "discover", cls = IDEMP, timeoutMs = 30_000) } }) { Text("Hledat") } }) {
         val l = devs.data.orEmpty()
         if (l.isEmpty()) Empty(if (running) "Nic nenalezeno – klikni Hledat" else "Modul neběží")
         l.forEach { d ->
             val n = d["name"].str.orEmpty()
-            ListRow(raw(n), listOfNotNull(raw(d["model"].str ?: d["type"].str).ifEmpty { null }, d["host"].str?.let { raw(it) }, d["app"].str?.let { raw(it) } ?: "nečinné", d["volume"].int?.let { "$it %" }).joinToString(" · "), Icons.Default.Cast) {
+            ListRow(raw(n), listOfNotNull(raw(d["model"].str ?: d["type"].str).ifEmpty { null }, d["host"].str?.let { raw(it) }, d["app"].str?.takeIf { it != "—" }?.let { raw(it) } ?: "nečinné",
+                d["volume"].int?.let { "$it %" }, if (d["muted"].bool == true) "ztlumeno" else null).joinToString(" · "), Icons.Default.Cast) {
                 SmallIconButton(Icons.Default.VolumeUp, "Hlasitost", { volDev = n to (d["volume"].int ?: 50).toFloat() })
                 SmallIconButton(Icons.Default.PlayArrow, "Pustit", { mediaDev = n }, LocalSemantic.current.ok)
-                SmallIconButton(Icons.Default.Stop, "Zastavit", { actions.run("quit:$n", "Zastaveno", onDone = { devs.reload() }) { g.api.call("googlecast", "quit_app", n, cls = IDEMP) } })
+                SmallIconButton(Icons.Default.Stop, "Zastavit", { actions.run("quit:$n", "Zastaveno", onDone = { delay(1_200); devs.reload() }) { g.api.call("googlecast", "quit_app", n, cls = IDEMP) } })
             }
         }
     }
@@ -208,7 +210,8 @@ fun CastScreen() {
         }
         Buttons {
             listOf("away" to "Pryč (aktivní)", "home" to "Doma", "toggle" to "Přepnout").forEach { (m, l) ->
-                OutlinedButton(enabled = st.can(Perm.MOTION), onClick = { actions.run("cm", "Kamera: $l", onDone = { mode.reload() }) { g.api.cameraMode(m) } }) { Text(l) }
+                OutlinedButton(enabled = st.can(Perm.MOTION), onClick = { actions.run("cm", onDone = { r -> mode.reload()
+                    actions.toast(if ((r as? JsonElement)?.get("mode").str == "away") "Kamera: Pryč (aktivní)" else "Kamera: Doma (neaktivní)") }) { g.api.cameraMode(m) } }) { Text(l) }
             }
         }
     }
@@ -218,24 +221,28 @@ fun CastScreen() {
         var v by remember(dev) { mutableFloatStateOf(v0) }
         AlertDialog(onDismissRequest = { volDev = null }, title = { Text("Hlasitost – ${raw(dev)}") }, text = {
             Column { Slider(v, { v = it }, valueRange = 0f..100f); Text("${v.toInt()} %") }
-        }, confirmButton = { TextButton(onClick = { actions.run("cv", "Nastaveno", onDone = { devs.reload() }) { g.api.call("googlecast", "set_volume", dev, v.toInt(), cls = IDEMP) }; volDev = null }) { Text("Nastavit") } },
-            dismissButton = { Row {
-                TextButton(onClick = { actions.run("mute", "Ztlumeno") { g.api.call("googlecast", "mute", dev, true, cls = IDEMP) } }) { Text("Ztlumit") }
-                TextButton(onClick = { actions.run("mute", "Zvuk zapnut") { g.api.call("googlecast", "mute", dev, false, cls = IDEMP) } }) { Text("Zrušit ztlumení") }
-            } })
+        }, confirmButton = { TextButton(onClick = { actions.run("cv", "Nastaveno", onDone = { delay(1_200); devs.reload() }) { g.api.call("googlecast", "set_volume", dev, v.toInt(), cls = IDEMP) }; volDev = null }) { Text("Nastavit") } },
+            dismissButton = {
+                val muted = devs.data?.firstOrNull { it["name"].str == dev }?.get("muted").bool == true
+                TextButton(onClick = { actions.run("mute", if (muted) "Zvuk zapnut" else "Ztlumeno", onDone = { delay(1_200); devs.reload() }) { g.api.call("googlecast", "mute", dev, !muted, cls = IDEMP) }; volDev = null }) {
+                    Text(if (muted) "Zrušit ztlumení" else "Ztlumit") }
+            })
     }
+    // Own stations as a shortcut.
+    val radios = rememberLoad("castradio", enabled = mediaDev != null && st.running("media") && st.can(Perm.MODULES)) {
+        g.api.media("list_radio").objects().filter { !isDash(it["url"].str.orEmpty()) }.take(12) }
     mediaDev?.let { dev ->
         var url by remember(dev) { mutableStateOf("") }; var ct by remember(dev) { mutableStateOf("audio/mpeg") }; var title by remember(dev) { mutableStateOf("RPIcore") }
         AlertDialog(onDismissRequest = { mediaDev = null }, title = { Text("Pustit na ${raw(dev)}") }, text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Field("URL", url, { url = it }, placeholder = "https://… (mp4, mp3, rádio)")
+            Column(Modifier.verticalScrollSafe(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Field("URL", url, { url = it }, uri = true, placeholder = "https://… (mp4, mp3, rádio)")
                 Choice("Typ", listOf("video/mp4" to "Video (MP4)", "audio/mpeg" to "Audio / rádio (MP3)", "audio/aac" to "Audio (AAC)"), ct) { ct = it }
                 Field("Název", title, { title = it })
-                Buttons { listOf("BBC Radio 1" to "http://stream.live.vc.bbcmedia.co.uk/bbc_radio_one", "BBC Radio 4" to "http://stream.live.vc.bbcmedia.co.uk/bbc_radio_fourfm").forEach { (n, u) ->
-                    AssistChip({ url = u; title = n; ct = "audio/mpeg" }, { Text(n) }) } }
+                radios.data?.takeIf { it.isNotEmpty() }?.let { l -> Buttons { l.forEach { r -> val n = r["name"].str.orEmpty()
+                    AssistChip({ url = r["url"].str.orEmpty(); title = n; ct = "audio/mpeg" }, { Text(raw(n)) }) } } }
             }
         }, confirmButton = { TextButton(enabled = url.isNotBlank(), onClick = {
-            actions.run("cast", "Přehrává se na ${raw(dev)}", onDone = { mediaDev = null; devs.reload() }) { g.api.call("googlecast", "cast_url", dev, url, ct, title, cls = UNSAFE_, timeoutMs = 30_000) } }) { Text("Pustit") } },
+            actions.run("cast", "Přehrává se na ${raw(dev)}", onDone = { mediaDev = null; delay(1_200); devs.reload() }) { g.api.call("googlecast", "cast_url", dev, url, ct, title, cls = UNSAFE_, timeoutMs = 30_000) } }) { Text("Pustit") } },
             dismissButton = { TextButton(onClick = { mediaDev = null }) { Text("Zrušit") } })
     }
     out?.let { OutputDialog("pychromecast", it, { out = null }) }
@@ -330,17 +337,20 @@ fun LogsScreen() {
         ConnectionBanner()
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             OutlinedTextField(filter, { filter = it }, Modifier.weight(1f), placeholder = { Text("Filtr…") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
                 leadingIcon = { Icon(Icons.Default.Search, null) })
             FilterChip(live, { live = !live }, { Text(if (live) liveState ?: "Živě" else "Živě") })
             SmallIconButton(Icons.Default.Refresh, "Obnovit", { reload++ })
         }
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
             listOf("" to "Vše", "warning" to "Varování+", "error" to "Chyby").forEachIndexed { i, (k, l) ->
-                SegmentedButton(level == k, { level = k }, SegmentedButtonDefaults.itemShape(i, 3)) { Text(l) }
+                SegmentedButton(level == k, { level = k }, SegmentedButtonDefaults.itemShape(i, 3), icon = {}) { Text(l) }
             }
         }
         SelectionContainer(Modifier.weight(1f)) {
             LazyColumn(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.medium).padding(8.dp), state = listState) {
+                if (shown.isEmpty() && (lines.isNotEmpty() || liveState == "● Živě")) item {
+                    Text(if (lines.isEmpty()) "Log je prázdný" else "Filtru nic neodpovídá", style = MaterialTheme.typography.bodySmall, color = sem.muted) }
                 items(shown) { l ->
                     val c = when (l.level) { "error", "critical" -> sem.err; "warning" -> sem.warn; "debug" -> sem.muted; else -> MaterialTheme.colorScheme.onSurface }
                     androidx.compose.material3.Text(l.text, color = c, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 14.sp)
@@ -382,9 +392,12 @@ fun TerminalScreen() {
         }
     }
     val quick = listOf("df -h", "free -h", "uptime", "ip -br a", "vcgencmd measure_temp", "ps aux --sort=-%cpu | head -8", "journalctl -u rpicore -n 30 --no-pager", "systemctl --failed")
-    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ConnectionBanner()
-        Text("Příkazy běží jako root · limit 60 s", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    BoxWithConstraints(Modifier.fillMaxSize()) { val tight = maxHeight < 200.dp      // na šířku s klávesnicí jen výstup a pole
+    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = if (tight) 4.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!tight) {
+            ConnectionBanner()
+            Text("Příkazy běží jako root · limit 60 s", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         SelectionContainer(Modifier.weight(1f)) {
             LazyColumn(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.medium).padding(8.dp), state = list) {
                 items(out) { l ->
@@ -394,7 +407,7 @@ fun TerminalScreen() {
                 if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 4.dp)) }
             }
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (!tight) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             (hist.take(5) + quick.filter { it !in hist }).forEach { c -> AssistChip({ runCmd(c) }, { Text(raw(c), maxLines = 1, overflow = TextOverflow.Ellipsis, fontFamily = FontFamily.Monospace) }, Modifier.widthIn(max = 220.dp)) }
         }
         OutlinedTextField(cmd, { cmd = it }, Modifier.fillMaxWidth(), placeholder = { Text("příkaz…") }, singleLine = true,
@@ -402,7 +415,7 @@ fun TerminalScreen() {
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Send),
             keyboardActions = KeyboardActions(onSend = { runCmd(cmd) }),
             trailingIcon = { IconButton(onClick = { runCmd(cmd) }, enabled = !busy) { Icon(Icons.AutoMirrored.Filled.Send, "Spustit") } })
-    }
+    } }
 }
 
 @Composable
@@ -469,8 +482,8 @@ private fun ClimateSettings(cl: JsonObject?, now: cz.rpicore.app.core.model.Clim
             now == null -> "Čidlo vypnuté nebo modul Monitor neběží."
             now.error != null && !now.hasData -> "Čidlo neodpovídá: ${now.error}"
             !now.hasData -> "Čekám na první měření…"
-            else -> "Teď: ${now.temperature} °C · ${now.humidity ?: "—"} % · ${now.pressure} hPa" +
-                (now.pressureSea?.let { " (u moře $it hPa)" } ?: "") + (now.model?.let { " · $it" } ?: "")
+            else -> "Teď: ${fmt(now.temperature, 1, " °C")} · ${fmt(now.humidity, 0, " %")} · ${fmt(now.pressure, 0, " hPa")}" +
+                (now.pressureSea?.let { " (u moře ${fmt(it, 0, " hPa")})" } ?: "") + (now.model?.let { " · $it" } ?: "")
         }, style = MaterialTheme.typography.bodySmall,
             color = if (now?.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         ToggleRow("Měřit teplotu, vlhkost a tlak", en, { en = it }, "Čidlo BME280 / BMP280 na I2C – panel Klima na přehledu.")
@@ -486,8 +499,8 @@ private fun ClimateSettings(cl: JsonObject?, now: cz.rpicore.app.core.model.Clim
             val i = iv.toIntOrNull() ?: 30
             if (i < 5) { actions.toast("Interval aspoň 5 s"); return@Button }
             actions.run("climate", "Uloženo") {
-                g.api.setConfig("utility", mapOf("climate.enabled" to en, "climate.altitude_m" to (alt.toIntOrNull() ?: 0),
-                    "climate.interval" to i, "climate.bus" to (bus.toIntOrNull() ?: 3), "climate.address" to addr))
+                g.api.setConfig("utility", mapOf("climate.enabled" to en, "climate.altitude_m" to (alt.toIntOrNull() ?: 0.also { alt = "$it" }),
+                    "climate.interval" to i, "climate.bus" to (bus.toIntOrNull() ?: 3.also { bus = "$it" }), "climate.address" to addr))
                 if (running) g.api.call("utility", "climate_apply", cls = IDEMP)
                 delay(1500)
             }

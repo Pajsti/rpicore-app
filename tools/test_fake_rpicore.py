@@ -171,6 +171,16 @@ class TestCall(Base):
         for k in ("source", "state", "title", "artist", "radio", "elapsed", "duration", "volume", "pos", "qlen"):
             self.assertIn(k, m)
 
+    def test_system_actions(self):
+        self.assertEqual((True, False), self.system("fan"))
+        self.assertEqual((True, True), self.system("fan_on"))
+        self.assertTrue(self.c.j("/api/system", {"action": "mytail_set", "key": "funnel", "on": True})[1]["funnel"])
+        self.assertFalse(self.c.j("/api/system", {"action": "rm"})[1]["ok"])
+
+    def system(self, action):
+        d = self.c.j("/api/system", {"action": action})[1]
+        return d["ok"], d["on"]
+
     def test_unknown_routes_404_and_no_ws_no_sse_events(self):
         for p in ("/api/events/stream", "/api/media/cover", "/ws", "/api/system/status"):
             self.assertEqual(self.c.req(p)[0], 404, p)

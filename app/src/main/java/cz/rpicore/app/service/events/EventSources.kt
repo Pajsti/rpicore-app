@@ -1,12 +1,17 @@
 package cz.rpicore.app.service.events
 
 import cz.rpicore.app.core.json.RpiJson
+import cz.rpicore.app.core.json.double
 import cz.rpicore.app.core.json.get
 import cz.rpicore.app.core.json.int
 import cz.rpicore.app.core.json.obj
 import cz.rpicore.app.core.json.str
+import cz.rpicore.app.core.json.strings
+import cz.rpicore.app.core.model.Advice
 import cz.rpicore.app.core.model.ModStatus
+import cz.rpicore.app.core.model.Modules
 import cz.rpicore.app.core.model.Status
+import cz.rpicore.app.core.i18n.I18n
 import cz.rpicore.app.core.i18n.I18n.raw
 import cz.rpicore.app.core.model.CamFiles
 import cz.rpicore.app.core.model.PiTime
@@ -22,8 +27,6 @@ private fun hhmm(ms: Long): String = java.time.Instant.ofEpochMilli(ms).atZone(P
  * Čistá funkce → unit testy. Po výpadku se stejnou funkcí provede „resync“ (jedna událost za změnu, ne replay).
  */
 object StatusDiff {
-    private val ISSUE_TEXT = mapOf("overheating" to "Přehřívání", "high CPU" to "Vysoké vytížení CPU", "high RAM" to "Málo paměti RAM")
-
     fun events(prev: Status?, cur: Status, now: Long = System.currentTimeMillis()): List<RpiEvent> {
         if (prev == null) return emptyList()
         if (prev.host.hostname.isNotEmpty() && prev.host.hostname != cur.host.hostname) return emptyList() // jiný server
@@ -36,11 +39,11 @@ object StatusDiff {
             if (old == m.status) continue
             if (m.status == ModStatus.ERROR) out += RpiEvent(
                 key = "mod:$host:$name:error:${now / 30_000}", type = "module.status_changed", category = Category.MODULE_ERROR,
-                important = true, title = "Modul ${raw(name)} skončil chybou", text = "Stav: ${old.label} → ${m.status.label}",
+                important = true, title = "Modul ${Modules.title(name)} skončil chybou", text = "Stav: ${old.label} → ${m.status.label}",
                 module = name, tsMs = now, mergeGroup = "mod:$name",
             ) else out += RpiEvent(
                 key = "mod:$host:$name:${m.status}:${now / 30_000}", type = "module.status_changed", category = Category.MODULE_STATE,
-                important = false, title = "Modul ${raw(name)}: ${m.status.label}", text = "Stav: ${old.label} → ${m.status.label}",
+                important = false, title = "Modul ${Modules.title(name)}: ${m.status.label}", text = "Stav: ${old.label} → ${m.status.label}",
                 module = name, tsMs = now, mergeGroup = "modstate:$name",
             )
         }
@@ -61,15 +64,15 @@ object StatusDiff {
         for (issue in newIssues) {
             val s = cur.stats
             val detail = when (issue) {
-                "overheating" -> s.cpuTemp?.let { "Teplota CPU %.1f °C".format(it) }
+                "overheating" -> s.cpuTemp?.let { "Teplota CPU %.1f °C".format(I18n.locale, it) }
                 "high CPU" -> s.cpuPercent?.let { "CPU %.0f %%".format(it) }
                 "high RAM" -> s.ramPercent?.let { "RAM %.0f %%".format(it) }
                 else -> null
             } ?: issue
             out += RpiEvent(
                 key = "load:$host:$issue:${now / 60_000}", type = "system.alert", category = Category.LOAD,
-                important = issue == "overheating", title = ISSUE_TEXT[issue] ?: "Zátěž: $issue",
-                text = detail + (cur.advice.candidates.firstOrNull()?.let { " · nejnáročnější: ${raw(it.first)}" } ?: ""),
+                important = issue == "overheating", title = Advice.ISSUES[issue]?.replaceFirstChar { it.uppercase() } ?: "Zátěž: $issue",
+                text = detail + (cur.advice.candidates.firstOrNull()?.let { " · nejnáročnější: ${Modules.title(it.first)}" } ?: ""),
                 module = "utility", tsMs = now, mergeGroup = "load:$issue",
             )
         }
@@ -159,6 +162,15 @@ class SseEventSource(private val client: RpiClient) {
     } catch (e: RpiError.NotFound) { throw Unsupported }
 
     companion object {
+        private val ALERTS = mapOf("temp" to "Přehřívání", "cpu" to "Vysoké vytížení CPU", "ram" to "Málo paměti RAM")
+
+        /** 82.5 → "82,5", 80.0 → "80". */
+        private fun number(v: Double?): String = v?.let { String.format(I18n.locale, if (it % 1.0 == 0.0) "%.0f" else "%.1f", it) } ?: "?"
+
+        /** "temp 82.5°C" → "teplota 82,5 °C". */
+        private fun reason(s: String) = REASON.replace(s.replace("temp ", "teplota ")) { number(it.groupValues[1].toDoubleOrNull()) + " " + it.groupValues[2] }
+        private val REASON = Regex("([\\d.]+) ?(°C|%)")
+
         /** ISO čas z Pi (místní, bez zóny) → epoch ms. */
         fun isoToMs(s: String): Long? = runCatching {
             java.time.LocalDateTime.parse(s.take(19)).atZone(PiTime.zone).toInstant().toEpochMilli()
@@ -168,7 +180,7 @@ class SseEventSource(private val client: RpiClient) {
         private fun missedFeeding(key: String, type: String, d: kotlinx.serialization.json.JsonObject?, now: Long): RpiEvent {
             val n = d["count"].int ?: 1
             val at = runCatching { java.time.LocalDateTime.parse(d["last"].str.orEmpty()) }.getOrNull()
-                ?.format(java.time.format.DateTimeFormatter.ofPattern("d. M. H:mm"))
+                ?.format(I18n.dayFormat())
             return RpiEvent(key, type, Category.FEEDER, true, if (n == 1) "Krmení se vynechalo" else "Vynechaná krmení: $n",
                 listOfNotNull(at?.let { if (n == 1) it else "naposledy $it" }, "krmítko v tu dobu neběželo").joinToString(" · "), "fishfeeder", now)
         }
@@ -194,17 +206,21 @@ class SseEventSource(private val client: RpiClient) {
                 type == "fishfeeder.fed" -> { val r = d["result"].str ?: "ok"
                     RpiEvent(key, type, Category.FEEDER, r != "ok", if (r == "ok") "Nakrmeno" else "Krmení: $r", "Zdroj: ${d["source"].str.orEmpty()}", "fishfeeder", now) }
                 type == "fishfeeder.missed" -> missedFeeding(key, type, d, now)
-                type == "module.status_changed" -> { val mod = d["module"].str ?: return null; val n = d["new"].str
-                    if (n == "error") RpiEvent(key, type, Category.MODULE_ERROR, true, "Modul ${raw(mod)} skončil chybou", "${d["old"].str} → $n", mod, now, "mod:$mod")
-                    else RpiEvent(key, type, Category.MODULE_STATE, false, "Modul ${raw(mod)}: $n", "${d["old"].str} → $n", mod, now, "modstate:$mod") }
-                type.startsWith("system.alert.") -> { val k = type.removePrefix("system.alert.")
-                    RpiEvent(key, type, Category.LOAD, k == "temp", "Zátěž: $k", "Hodnota ${d["value"].str} (práh ${d["threshold"].str})", "utility", now, "load:$k") }
-                type == "system.throttle_needed" -> RpiEvent(key, type, Category.LOAD, true, "Server je přetížený", d["reasons"].toString(), "utility", now, "load:throttle")
+                type == "module.status_changed" -> { val mod = d["module"].str ?: return null; val new = ModStatus.of(d["new"].str)
+                    val change = "Stav: ${ModStatus.of(d["old"].str).label} → ${new.label}"
+                    if (new == ModStatus.ERROR) RpiEvent(key, type, Category.MODULE_ERROR, true, "Modul ${Modules.title(mod)} skončil chybou", change, mod, now, "mod:$mod")
+                    else RpiEvent(key, type, Category.MODULE_STATE, false, "Modul ${Modules.title(mod)}: ${new.label}", change, mod, now, "modstate:$mod") }
+                type.startsWith("system.alert.") -> { val k = type.removePrefix("system.alert."); val unit = if (k == "temp") "°C" else "%"
+                    RpiEvent(key, type, Category.LOAD, k == "temp", ALERTS[k] ?: "Zátěž: $k", "${number(d["value"].double)} $unit (práh ${number(d["threshold"].double)} $unit)", "utility", now, "load:$k") }
+                type == "system.throttle_needed" -> RpiEvent(key, type, Category.LOAD, true, "Server je přetížený",
+                    listOfNotNull(d["reasons"].strings().joinToString(", ", transform = ::reason).ifEmpty { null },
+                        d["candidates"].strings().take(3).takeIf { it.isNotEmpty() }?.let { c -> "zvaž zastavení: " + c.joinToString { Modules.title(it) } }).joinToString(" · "),
+                    "utility", now, "load:throttle")
                 type == "storage.mounted" -> RpiEvent(key, type, Category.STORAGE, false, "Disk připojen", raw("${d["device"].str} → ${d["path"].str}"), "storage", now)
                 type == "storage.unmounted" -> RpiEvent(key, type, Category.STORAGE, false, "Disk odpojen", raw(d["target"].str), "storage", now)
                 type == "tunnel.started" -> RpiEvent(key, type, Category.TUNNEL, false, "Tunel běží", raw(d["url"].str), "tunnel", now)
                 type == "automation.rule_fired" -> RpiEvent(key, type, Category.AUTOMATION, false, "Pravidlo: ${raw(d["name"].str)}", "", "automation", now)
-                type == "smarthome.rule_fired" -> RpiEvent(key, type, Category.SMARTHOME, false, "Pravidlo: ${raw(d["rule"].str)}", raw("${d["entity"].str} = ${d["value"].str}"), "smarthome", now)
+                type == "smarthome.rule_fired" -> RpiEvent(key, type, Category.SMARTHOME, false, "Pravidlo: ${raw(d["rule"].str)}", raw("${d["entity"].str} = ${d["value"].str?.let { v -> v.toDoubleOrNull()?.let(::number) ?: v }}"), "smarthome", now)
                 type == "cron.job_run" -> RpiEvent(key, type, Category.CRON, false, "Úloha spuštěna", raw(d["job"].str ?: d["job"].toString()), "utility", now)
                 else -> null
             }

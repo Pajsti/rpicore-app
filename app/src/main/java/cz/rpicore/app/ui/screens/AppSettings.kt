@@ -23,10 +23,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cz.rpicore.app.BuildConfig
+import cz.rpicore.app.core.i18n.I18n
 import cz.rpicore.app.core.i18n.I18n.raw
 import cz.rpicore.app.core.data.AppSettings
 import cz.rpicore.app.core.data.ThemeMode
 import cz.rpicore.app.core.data.VolumeTarget
+import cz.rpicore.app.core.model.Modules
 import cz.rpicore.app.service.events.Category
 import cz.rpicore.app.service.events.EventService
 import cz.rpicore.app.service.events.NotificationPolicy
@@ -121,7 +123,7 @@ fun NotificationSettingsScreen() {
         }
     }
     val status by g.server.status.collectAsStateWithLifecycle()
-    val mods = status?.let { (it.available + it.modules.keys).toSet().sorted() }.orEmpty()
+    val mods = status?.let { (it.available + it.modules.keys).toSet().sortedWith(Modules.byTitle) }.orEmpty()
     if (mods.isNotEmpty()) SectionCard("Moduly, které smí upozorňovat", Icons.Default.Notifications) {
         mods.forEach { m -> ToggleRow(Pages.moduleTitle(m), m !in st.mutedModules, { on -> update { it.copy(mutedModules = if (on) it.mutedModules - m else it.mutedModules + m) } }) }
     }
@@ -166,14 +168,14 @@ fun AppearanceScreen() {
     SectionCard("Jazyk / Language", Icons.Default.Language) {
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
             listOf("system" to "Podle systému", "cs" to "Čeština", "en" to "English").forEachIndexed { i, (v, l) ->
-                SegmentedButton(st.language == v, { update { it.copy(language = v) } }, SegmentedButtonDefaults.itemShape(i, 3)) { Text(l) }
+                SegmentedButton(st.language == v, { update { it.copy(language = v) } }, SegmentedButtonDefaults.itemShape(i, 3), icon = {}) { Text(l) }
             }
         }
     }
     SectionCard("Motiv", Icons.Default.Palette) {
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
             listOf(ThemeMode.SYSTEM to "Podle systému", ThemeMode.LIGHT to "Světlý", ThemeMode.DARK to "Tmavý").forEachIndexed { i, (m, l) ->
-                SegmentedButton(st.themeMode == m, { update { it.copy(themeMode = m) } }, SegmentedButtonDefaults.itemShape(i, 3)) { Text(l) }
+                SegmentedButton(st.themeMode == m, { update { it.copy(themeMode = m) } }, SegmentedButtonDefaults.itemShape(i, 3), icon = {}) { Text(l) }
             }
         }
         ToggleRow("Barvy podle tapety (Material You)", st.dynamicColor, { v -> update { it.copy(dynamicColor = v) } }, "Vypnuto = barvy webového panelu rpicore.")
@@ -235,12 +237,12 @@ fun EventsScreen() {
     val confirm = rememberConfirm()
     val sem = LocalSemantic.current
     val nav = LocalNav.current
-    val df = remember { java.time.format.DateTimeFormatter.ofPattern("d. M. H:mm:ss") }
+    val df = I18n.dayFormat(after = " H:mm:ss")
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (!st.notificationsEnabled) Note("Oznámení jsou vypnutá – události se zaznamenávají jen když běží sledování.", NoteKind.INFO,
             action = { TextButton(onClick = { nav("settings/notifications") }) { Text("Zapnout") } })
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("${events.size} událostí", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+            Text(plural(events.size, "událost", "události", "událostí"), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
             if (events.isNotEmpty()) TextButton(onClick = { confirm.ask("Vymazat historii událostí?") { g.eventStore.clear() } }) { Text("Vymazat") }
         }
         if (events.isEmpty()) Empty("Zatím žádné události.")

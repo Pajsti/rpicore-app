@@ -29,7 +29,9 @@ class RpiApi(val c: RpiClient) {
         jsonObjectOf("action" to action, "key" to key, "on" to on),
         when (action) { "fan", "mytail", "usb" -> READ; "reboot", "poweroff" -> UNSAFE; else -> IDEM },
         timeoutMs = if (action.startsWith("mytail") || action.startsWith("usb")) 75_000 else 30_000)
-    suspend fun shell(cmd: String, timeoutMs: Long = 70_000) = c.post("/api/shell", jsonObjectOf("cmd" to cmd), UNSAFE, timeoutMs)
+    /** The server ends a command that takes too long: after 60 s, or later when the app waits longer for the answer. */
+    suspend fun shell(cmd: String, timeoutMs: Long = 70_000) =
+        c.post("/api/shell", jsonObjectOf("cmd" to cmd, "timeout" to maxOf(60, timeoutMs / 1000 - 10)), UNSAFE, timeoutMs)
     /** [target]: "rpicore", or "gateway" = the login in front of the start page, Pi-hole and WLED ("" = the same as RPIcore). */
     suspend fun changePassword(old: String, new: String, target: String = "rpicore") =
         c.post("/api/password", jsonObjectOf("old" to old, "new" to new, "target" to target), UNSAFE)

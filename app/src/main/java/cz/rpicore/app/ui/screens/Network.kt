@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cz.rpicore.app.core.i18n.I18n.raw
 import cz.rpicore.app.core.json.*
+import cz.rpicore.app.core.model.ModStatus
 import cz.rpicore.app.core.model.Perm
 import cz.rpicore.app.core.net.RequestClass
 import cz.rpicore.app.ui.*
@@ -71,16 +72,25 @@ fun NetworkScreen() = ConfigModulePage("network") { cfg, running, actions, reloa
     // ---- Pi-hole
     var up by remember { mutableStateOf((ph?.get("upstream_dns").strings().ifEmpty { listOf("8.8.8.8", "1.1.1.1") }).joinToString(", ")) }
     var phPw by remember { mutableStateOf("") }
-    val stats = rememberLoad("ph", enabled = running) { g.api.call("network", "pihole_status").obj }
+    val stats = rememberLoad("ph", pollMs = 30_000, enabled = running) { g.api.call("network", "pihole_status").obj }
+    // Turned on in the settings doesn't mean that it runs: say why it doesn't.
+    val net = rememberLoad("net", pollMs = 30_000, enabled = running) { g.api.call("network", "get_status_info").obj }
     SectionCard("Pi-hole", Icons.Default.Shield) {
+        if (stats.data == null) stats.error?.let { Note(it, NoteKind.ERR) }
         stats.data?.let { s ->
             if (s["installed"].bool == false) Note("Pi-hole není nainstalovaný.", NoteKind.WARN)
             else {
-                val st = s["stats"]
+                val st = s["stats"]; val bad = st["error"].str
                 val nf = java.text.NumberFormat.getIntegerInstance(cz.rpicore.app.core.i18n.I18n.locale)
-                KeyValue("Blokované domény", nf.format(st["domains_blocked"].long ?: 0))
-                KeyValue("Dotazy", nf.format(st["dns_queries"].long ?: 0))
-                KeyValue("Zablokováno", fmt(st["ads_percent"].double ?: 0.0, 1, " %"))
+                when {
+                    bad == "auth" -> Note("Statistiky nejdou načíst, zkontroluj heslo Pi-hole níže.", NoteKind.WARN)
+                    bad != null -> Note("Pi-hole neodpovídá, statistiky nejdou načíst.", NoteKind.ERR)
+                    st["status"].str == "disabled" -> Note("Blokování je pozastavené" +
+                        (st["resumes_in"].double?.let { " · zapne se za ${maxOf(1, Math.ceil(it / 60).toInt())} min" } ?: ""), NoteKind.WARN)
+                }
+                KeyValue("Blokované domény", if (bad != null) "—" else nf.format(st["domains_blocked"].long ?: 0))
+                KeyValue("Dotazy", if (bad != null) "—" else nf.format(st["dns_queries"].long ?: 0))
+                KeyValue("Zablokováno", if (bad != null) "—" else fmt(st["ads_percent"].double ?: 0.0, 1, " %"))
                 KeyValue("FTL", if (s["ftl_active"].bool == true) "běží" else "stojí")
             }
         }
@@ -97,8 +107,8 @@ fun NetworkScreen() = ConfigModulePage("network") { cfg, running, actions, reloa
             if (running) {
                 OutlinedButton(enabled = !actions.isBusy("grav"), onClick = { actions.toast("Aktualizuji seznamy (může trvat i minutu)…")
                     actions.run("grav", refresh = false, onDone = { out = "Pi-hole" to it.resultText(); stats.reload() }) { g.api.call("network", "pihole_gravity_update", cls = IDEMP, timeoutMs = 180_000) } }) { Text("Aktualizovat seznamy") }
-                OutlinedButton(onClick = { actions.run("phd", refresh = false, onDone = { out = "Pi-hole" to it.resultText(); delay(1500); stats.reload() }) { g.api.call("network", "pihole_disable", 300, cls = IDEMP) } }) { Text("Pauza 5 min") }
-                OutlinedButton(onClick = { actions.run("phe", refresh = false, onDone = { out = "Pi-hole" to it.resultText(); delay(1500); stats.reload() }) { g.api.call("network", "pihole_enable", cls = IDEMP) } }) { Text("Zapnout") }
+                OutlinedButton(onClick = { actions.run("phd", refresh = false, onDone = { actions.toast(it.resultText()); delay(1500); stats.reload() }) { g.api.call("network", "pihole_disable", 300, cls = IDEMP) } }) { Text("Pauza 5 min") }
+                OutlinedButton(onClick = { actions.run("phe", refresh = false, onDone = { actions.toast(it.resultText()); delay(1500); stats.reload() }) { g.api.call("network", "pihole_enable", cls = IDEMP) } }) { Text("Zapnout") }
             }
             FilledTonalButton(onClick = { nav("pihole") }) { Icon(Icons.Default.OpenInNew, null); cz.rpicore.app.ui.components.Gap(); Text("Admin") }
         }
@@ -112,10 +122,11 @@ fun NetworkScreen() = ConfigModulePage("network") { cfg, running, actions, reloa
     var vSip by remember { mutableStateOf(vpn?.get("server_ip").str ?: "10.8.0.1") }
     var vEp by remember { mutableStateOf(vpn?.get("endpoint").str.orEmpty()) }
     var peerName by remember { mutableStateOf<String?>(null) }
-    var peerCfg by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var peerCfg by remember { mutableStateOf<Triple<String, String, String>?>(null) }
     val confirm = rememberConfirm()
     SectionCard("WireGuard VPN", Icons.Default.Key) {
         ToggleRow("VPN server", vEn, { vEn = it }, "Telefon se připojí k RPi přes aplikaci WireGuard.")
+        RunState(net.data?.get("vpn_running").bool, net.data?.get("vpn_error").str)
         Field("Rozhraní", vIf, { vIf = it })
         Field("Port", vPort, { vPort = it.filter(Char::isDigit) }, number = true)
         Field("Podsíť", vSub, { vSub = it })
@@ -123,7 +134,7 @@ fun NetworkScreen() = ConfigModulePage("network") { cfg, running, actions, reloa
         Field("Veřejná adresa (endpoint)", vEp, { vEp = it }, placeholder = "moje.ddns.net", hint = "Doplní se do klientských configů.")
         Buttons {
             Button(onClick = { actions.run("vpn", "Uloženo – restartuj modul Síť") { g.api.setConfig("network", mapOf("vpn.enabled" to vEn, "vpn.interface" to vIf,
-                "vpn.port" to (vPort.toIntOrNull() ?: 51820), "vpn.subnet" to vSub, "vpn.server_ip" to vSip, "vpn.endpoint" to vEp.trim())) } }) { Text("Uložit") }
+                "vpn.port" to (vPort.toIntOrNull() ?: 51820.also { vPort = "$it" }), "vpn.subnet" to vSub, "vpn.server_ip" to vSip, "vpn.endpoint" to vEp.trim())) } }) { Text("Uložit") }
             FilledTonalButton(onClick = { if (!running) actions.toast("Nejdřív spusť modul Síť") else peerName = "" }) { Icon(Icons.Default.Add, null); cz.rpicore.app.ui.components.Gap(); Text("Nový klient") }
         }
         Divider()
@@ -141,11 +152,12 @@ fun NetworkScreen() = ConfigModulePage("network") { cfg, running, actions, reloa
             text = { Field("Název klienta", cur, { peerName = it }, placeholder = "telefon") },
             confirmButton = { TextButton(enabled = cur.isNotBlank(), onClick = {
                 val n = cur.trim(); peerName = null
-                actions.run("gen", refresh = false, onDone = { r -> peerCfg = n to (r as? JsonElement)?.get("config").str.orEmpty(); reload() }) { g.api.call("network", "generate_vpn_peer", n, cls = UNSAFE_) }
+                actions.run("gen", refresh = false, onDone = { r -> val o = r as? JsonElement
+                    peerCfg = Triple(n, o?.get("config").str.orEmpty(), o?.get("warning").str.orEmpty()); reload() }) { g.api.call("network", "generate_vpn_peer", n, cls = UNSAFE_) }
             }) { Text("Vytvořit") } },
             dismissButton = { TextButton(onClick = { peerName = null }) { Text("Zrušit") } })
     }
-    peerCfg?.let { (n, c) -> PeerConfigDialog(n, c) { peerCfg = null } }
+    peerCfg?.let { (n, c, w) -> PeerConfigDialog(n, c, w) { peerCfg = null } }
 
     // ---- Hotspot
     var hEn by remember { mutableStateOf(hs?.get("enabled").bool == true) }
@@ -156,6 +168,7 @@ fun NetworkScreen() = ConfigModulePage("network") { cfg, running, actions, reloa
     SectionCard("Wi-Fi hotspot", Icons.Default.Wifi) {
         Note("Potřebuje dvě rozhraní (eth0 pro internet + wlan0 pro hotspot).")
         ToggleRow("Hotspot", hEn, { hEn = it })
+        RunState(net.data?.get("hotspot_running").bool, net.data?.get("hotspot_error").str)
         Field("SSID", ssid, { ssid = it })
         Field("Heslo", hPw, { hPw = it }, password = true, hint = "8–63 znaků bez diakritiky.")
         Field("Kanál", ch, { ch = it.filter(Char::isDigit) }, number = true, hint = "1–13")
@@ -165,7 +178,7 @@ fun NetworkScreen() = ConfigModulePage("network") { cfg, running, actions, reloa
             // ••• = uložené heslo zůstane
             if ((hPw.isNotEmpty() || hEn) && hPw != "•••" && !Regex("[ -~]{8,63}").matches(hPw)) { actions.toast("Heslo hotspotu musí mít 8–63 znaků bez diakritiky"); return@Button }
             actions.run("hs", "Uloženo – projeví se po restartu modulu") { g.api.setConfig("network", mapOf("hotspot.enabled" to hEn, "hotspot.ssid" to ssid,
-                "hotspot.password" to hPw, "hotspot.channel" to (ch.toIntOrNull() ?: 6).coerceIn(1, 13), "hotspot.ip" to hIp)) }
+                "hotspot.password" to hPw, "hotspot.channel" to (ch.toIntOrNull() ?: 6.also { ch = "$it" }), "hotspot.ip" to hIp)) }
         }) { Text("Uložit") }
     }
 
@@ -175,10 +188,16 @@ fun NetworkScreen() = ConfigModulePage("network") { cfg, running, actions, reloa
 }
 
 @Composable
-fun PeerConfigDialog(name: String, config: String, onDismiss: () -> Unit) {
+private fun RunState(on: Boolean?, error: String?) {
+    if (on == true) Badge("běží", LocalSemantic.current.ok) else if (!error.isNullOrBlank()) Note(error, NoteKind.ERR)
+}
+
+@Composable
+fun PeerConfigDialog(name: String, config: String, warning: String, onDismiss: () -> Unit) {
     val clip = LocalClipboardManager.current
     val ctx = LocalContext.current
     OutputDialog("Konfigurace pro ${raw(name)}", raw(config), onDismiss) {
+        if (warning.isNotBlank()) Note(warning, NoteKind.ERR, Modifier.padding(top = 8.dp))
         Note("Soukromý klíč se zobrazuje jen teď – ulož si config (nebo ho zkopíruj do aplikace WireGuard).", NoteKind.WARN, Modifier.padding(top = 8.dp))
         Buttons {
             TextButton(onClick = { clip.setText(AnnotatedString(config)) }) { Text("Kopírovat") }
@@ -233,7 +252,7 @@ fun StorageScreen() = ConfigModulePage("storage") { cfg, running, actions, reloa
     var wg by remember { mutableStateOf(smb?.get("workgroup").str ?: "RPICORE") }
     var ss by remember { mutableStateOf(smb?.get("server_string").str ?: "rpicore NAS") }
     SectionCard("Samba (sdílení v síti)", Icons.Default.Storage) {
-        ToggleRow("Samba", en, { en = it }, "Sdílené složky uvidíš ve Windows jako ${raw("\\\\" + (g.server.status.value?.host?.hostname ?: "RPIcore"))}")
+        ToggleRow("Samba", en, { en = it }, "Sdílené složky uvidíš ve Windows jako ${raw("\\\u2060\\" + (g.server.status.value?.host?.hostname ?: "RPIcore"))}")
         Field("Pracovní skupina", wg, { wg = it })
         Field("Popis serveru", ss, { ss = it })
         Button(onClick = { actions.run("smb", "Uloženo", onDone = { r -> if (r != null && r !is Unit) actions.toast(r.resultText()) }) {
@@ -242,6 +261,7 @@ fun StorageScreen() = ConfigModulePage("storage") { cfg, running, actions, reloa
         } }) { Text("Uložit a použít") }
     }
     var u by remember { mutableStateOf("") }; var pw by remember { mutableStateOf("") }
+    var closed by remember { mutableStateOf(emptyList<String>()) }
     val users = rememberLoad("smbusers", running) { if (running) g.api.call("storage", "list_smb_users").objects() else null }
     SectionCard("Uživatelé Samby", Icons.Default.People, actions = {
         if (running) SmallIconButton(Icons.Default.Refresh, "Obnovit", { users.reload() })
@@ -261,7 +281,9 @@ fun StorageScreen() = ConfigModulePage("storage") { cfg, running, actions, reloa
                 shares.takeIf { it.isNotEmpty() }?.let { "sdílení: " + raw(it.joinToString(", ")) }).joinToString(" · "), Icons.Default.Person) {
                 SmallIconButton(Icons.Default.Delete, "Smazat uživatele", {
                     confirm.ask("Smazat uživatele ${raw(n)}?", "Přestane se přihlašovat ke sdíleným složkám." + if (sys && nologin) " Smaže se i jeho systémový účet bez přihlášení." else "") {
-                        actions.run("smbrm", "Uživatel ${raw(n)} smazán", onDone = { users.reload(); reload() }) { g.api.call("storage", "remove_smb_user", n, sys && nologin, cls = RequestClass.UNSAFE) }
+                        actions.run("smbrm", onDone = { r -> val o = r as? JsonElement
+                            actions.toast("Uživatel ${raw(n)} smazán" + if (o?.get("system_removed").bool == true) " i se systémovým účtem" else "")
+                            closed = o?.get("shares_closed").strings(); users.reload(); reload() }) { g.api.call("storage", "remove_smb_user", n, sys && nologin, cls = RequestClass.UNSAFE) }
                     }
                 })
             }
@@ -269,8 +291,14 @@ fun StorageScreen() = ConfigModulePage("storage") { cfg, running, actions, reloa
         Divider()
         Field("Uživatel", u, { u = it.trim() })
         Field("Heslo", pw, { pw = it }, password = true)
-        Button(enabled = running, onClick = { actions.run("smbu", "Uživatel nastaven", onDone = { pw = ""; users.reload() }) { g.api.call("storage", "add_smb_user", u, pw, cls = IDEMP) } }) { Text("Přidat / změnit heslo") }
+        Button(enabled = running, onClick = { actions.run("smbu", "Uživatel nastaven", onDone = { u = ""; pw = ""; users.reload() }) { g.api.call("storage", "add_smb_user", u, pw, cls = IDEMP) } }) { Text("Přidat / změnit heslo") }
     }
+    if (closed.isNotEmpty()) AlertDialog(onDismissRequest = { closed = emptyList() }, title = { Text("Sdílené složky") }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Note("Tyhle složky měl povolené jen smazaný uživatel, takže je teď nikdo neotevře. Odeber je a přidej znovu.", NoteKind.WARN)
+            closed.forEach { Text(raw(it)) }
+        }
+    }, confirmButton = { TextButton(onClick = { closed = emptyList() }) { Text("Zavřít") } })
     var sn by remember { mutableStateOf("") }; var sp by remember { mutableStateOf("") }
     var pub by remember { mutableStateOf(false) }; var wr by remember { mutableStateOf(true) }
     SectionCard("Sdílené složky", Icons.Default.FolderShared) {
@@ -294,6 +322,10 @@ fun StorageScreen() = ConfigModulePage("storage") { cfg, running, actions, reloa
     confirm.Dialog()
 }
 
+private val MEDIA_PATH = Regex("^/(mnt|media)/")
+/** Where the Pi has its own partitions. */
+private val SYSTEM_PATH = Regex("^/($|boot|etc|usr|var|snap|run/)")
+
 @Composable
 private fun DrivesCard(running: Boolean, actions: Actions) {
     val g = LocalGraph.current
@@ -301,7 +333,8 @@ private fun DrivesCard(running: Boolean, actions: Actions) {
     var mounts by remember { mutableStateOf<List<JsonObject>?>(null) }
     val confirm = rememberConfirm()
     fun scan() = actions.run("scan", refresh = false, onDone = { drives = (it as? JsonElement).objects() }) { g.api.call("storage", "scan_usb_drives", timeoutMs = 30_000) }
-    fun listMounts() = actions.run("mounts", refresh = false, onDone = { r -> mounts = (r as? JsonElement).objects().filter { val p = it["path"].str.orEmpty(); p.startsWith("/mnt") || p.startsWith("/media") } }) { g.api.call("storage", "list_mounts") }
+    fun listMounts() = actions.run("mounts", refresh = false, onDone = { r -> mounts = (r as? JsonElement).objects().filter { val p = it["path"].str.orEmpty()
+        MEDIA_PATH.containsMatchIn(p) || it["device"].str.orEmpty().startsWith("/dev/") && !SYSTEM_PATH.containsMatchIn(p) } }) { g.api.call("storage", "list_mounts") }
     fun unmount(p: String) = confirm.ask("Odpojit ${raw(p)}?", "Rozepsané soubory na disku se mohou poškodit.") {
         actions.run("umount", "Odpojeno", onDone = { scan(); listMounts() }) { g.api.call("storage", "unmount", p, cls = IDEMP, timeoutMs = 60_000) } }
     SectionCard("USB disky", Icons.Default.Usb, actions = { TextButton(onClick = { scan() }, enabled = running && !actions.isBusy("scan")) { Text("Hledat") } }) {
@@ -311,10 +344,10 @@ private fun DrivesCard(running: Boolean, actions: Actions) {
             d == null -> if (running) Empty("Klikni na „Hledat“.")
             d.isEmpty() -> Empty("Žádné externí disky. Připoj USB disk a zkus znovu.")
             else -> d.forEach { x ->
-                ListRow(raw("${x["label"].str ?: x["model"].str ?: x["name"].str} (${x["size"].str.orEmpty()})"),
+                ListRow(raw("${listOf("label", "model", "name").firstNotNullOfOrNull { k -> x[k].str?.ifBlank { null } }.orEmpty()} (${x["size"].str.orEmpty()})"),
                     raw("${x["device"].str} · ${x["fstype"].str}") + if (x["mounted"].bool == true) " · " + (x["mountpoint"].str?.let { raw(it) } ?: "připojeno") else "", Icons.Default.Storage) {
                     if (x["mounted"].bool == true) TextButton(onClick = { unmount(x["mountpoint"].str ?: x["device"].str.orEmpty()) }) { Text("Odpojit", color = MaterialTheme.colorScheme.error) }
-                    else TextButton(onClick = { actions.run("mount", refresh = false, onDone = { r -> actions.toast("Připojeno do " + raw(r.resultText())); scan() }) {
+                    else TextButton(onClick = { actions.run("mount", refresh = false, onDone = { r -> actions.toast("Připojeno do " + raw(r.resultText())); scan(); listMounts() }) {
                         g.api.call("storage", "mount_drive", x["device"].str, x["suggest_path"].str, x["fstype"].str, cls = IDEMP, timeoutMs = 60_000) } }) { Text("Připojit") }
                 }
             }
@@ -326,7 +359,7 @@ private fun DrivesCard(running: Boolean, actions: Actions) {
         Field("Cesta", path, { path = it }, mono = true)
         Choice("Souborový systém", listOf("auto", "ext4", "ntfs", "vfat", "exfat").map { it to it }, fs) { fs = it }
         Buttons {
-            Button(enabled = running, onClick = { actions.run("mnt", "Připojeno") { g.api.call("storage", "mount", dev, path, fs, cls = IDEMP, timeoutMs = 60_000) } }) { Text("Připojit") }
+            Button(enabled = running, onClick = { actions.run("mnt", "Připojeno", onDone = { scan(); listMounts() }) { g.api.call("storage", "mount", dev.trim(), path.trim(), fs, cls = IDEMP, timeoutMs = 60_000) } }) { Text("Připojit") }
             OutlinedButton(enabled = running, onClick = { listMounts() }) { Text("Připojené") }
         }
         mounts?.let { l ->
@@ -357,9 +390,8 @@ fun TunnelScreen() = ConfigModulePage("tunnel") { cfg, running, actions, reload 
     }
     var quick by remember { mutableStateOf<String?>(null) }
     SectionCard("Rychlý tunel (bez účtu)", Icons.Default.Bolt) {
-        Note("Vytvoří dočasnou adresu *.trycloudflare.com pro webový panel. Po restartu se změní. Modul Tunel musí být načtený (stačí kliknout Spustit – chybějící účet nevadí).")
+        Note("Vytvoří dočasnou adresu *.trycloudflare.com pro webový panel. Po restartu se změní.")
         Button(enabled = !actions.isBusy("quick"), onClick = {
-            if (!loaded) { actions.toast("Nejdřív spusť modul Tunel"); return@Button }
             confirm.ask("Vytvořit veřejnou adresu?", "Webový panel rpicore bude dostupný z internetu (chráněný heslem).", danger = false) {
                 actions.toast("Spouštím tunel (až 40 s)…")
                 actions.run("quick", onDone = { r -> quick = r.resultText(); info.reload() }) {
@@ -378,10 +410,11 @@ fun TunnelScreen() = ConfigModulePage("tunnel") { cfg, running, actions, reload 
     SectionCard("Cloudflare Tunnel", Icons.Default.Link) {
         Field("Název tunelu", n, { n = it }); Field("ID tunelu", id, { id = it }, placeholder = "xxxxxxxx-xxxx-…", mono = true)
         Field("Doména", dom, { dom = it }, placeholder = "doma.mojedomena.cz"); Field("Soubor s přihlašovacími údaji", cr, { cr = it }, mono = true)
-        Button(onClick = { actions.run("cf", "Uloženo, restartuji tunel") {
+        val active = s?.module("tunnel")?.status.let { it == ModStatus.RUNNING || it == ModStatus.ERROR }
+        Button(onClick = { actions.run("cf", if (active) "Uloženo, restartuji tunel" else "Uloženo") {
             g.api.setConfig("tunnel", mapOf("cloudflare.tunnel_name" to n, "cloudflare.tunnel_id" to id, "cloudflare.domain" to dom, "cloudflare.credentials_file" to cr))
-            g.api.module("restart", "tunnel")
-        } }) { Text("Uložit a restartovat") }
+            if (active) g.api.module("restart", "tunnel")
+        } }) { Text(if (active) "Uložit a restartovat" else "Uložit") }
     }
     var svc by remember { mutableStateOf("") }; var path by remember { mutableStateOf("") }; var port by remember { mutableStateOf("") }
     SectionCard("Cesty tunelu", Icons.Default.AltRoute) {
@@ -395,8 +428,8 @@ fun TunnelScreen() = ConfigModulePage("tunnel") { cfg, running, actions, reload 
         }
         Divider()
         Field("Služba", svc, { svc = it }, placeholder = "webui"); Field("Cesta", path, { path = it }, placeholder = "/"); Field("Port", port, { port = it.filter(Char::isDigit) }, number = true, placeholder = "8888")
-        Button(onClick = { if (!loaded) actions.toast("Nejdřív načti modul Tunel") else actions.run("tadd", "Cesta přidána", onDone = { reload() }) {
-            g.api.call("tunnel", "add_route", svc, path.ifBlank { "/" }, port.toIntOrNull() ?: 0, cls = IDEMP) } }) { Icon(Icons.Default.Add, null); cz.rpicore.app.ui.components.Gap(); Text("Přidat") }
+        Button(onClick = { actions.run("tadd", "Cesta přidána", onDone = { svc = ""; path = ""; port = ""; reload() }) {
+            g.api.call("tunnel", "add_route", svc.trim(), path.trim().ifEmpty { "/" }, port.toIntOrNull() ?: 0, cls = IDEMP) } }) { Icon(Icons.Default.Add, null); cz.rpicore.app.ui.components.Gap(); Text("Přidat") }
     }
     confirm.Dialog()
 }

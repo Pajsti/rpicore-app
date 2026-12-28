@@ -57,6 +57,16 @@ import kotlin.coroutines.coroutineContext
 
 fun fmt(v: Double?, d: Int, unit: String) = v?.let { String.format(cz.rpicore.app.core.i18n.I18n.locale, "%.${d}f", it) + unit } ?: "—"
 
+/** "1 cyklus", "2 cykly", "5 cyklů". */
+fun plural(n: Int, one: String, few: String, many: String) = "$n " + when (n) { 1 -> one; in 2..4 -> few; else -> many }
+
+/** "3.7 MB" from the server the way it is written in this language. */
+fun dec(s: String) = if (cz.rpicore.app.core.i18n.I18n.isEnglish) s else s.replace(Regex("(\\d)\\.(\\d)"), "$1,$2")
+
+/** Date and time of the server ("2026-12-28 17:17:05") the way it is written in this language. */
+fun fmtDate(s: String?): String = runCatching { LocalDateTime.parse(s!!.take(19).replace(' ', 'T')) }.getOrNull()
+    ?.format(DateTimeFormatter.ofPattern(if (cz.rpicore.app.core.i18n.I18n.isEnglish) "d MMM yyyy, H:mm" else "d. M. yyyy H:mm", cz.rpicore.app.core.i18n.I18n.locale)) ?: "—"
+
 fun dur(s: Long?): String {
     if (s == null) return "—"
     val d = s / 86400; val h = s % 86400 / 3600; val m = s % 3600 / 60
@@ -66,7 +76,7 @@ fun dur(s: Long?): String {
 fun mmss(t: Double?): String { val s = maxOf(0, (t ?: 0.0).toInt()); return "${s / 60}:" + (s % 60).toString().padStart(2, '0') }
 
 private val HM = DateTimeFormatter.ofPattern("H:mm")
-private val DHM = DateTimeFormatter.ofPattern("d. M. H:mm")
+private val DHM get() = cz.rpicore.app.core.i18n.I18n.dayFormat()
 
 /** ISO čas serveru („2026-12-03T14:30:00“) → „dnes 14:30“ / „zítra 7:00“ / „3. 12. 9:15“. */
 fun fmtWhen(iso: String?): String {
@@ -122,17 +132,22 @@ fun ServerImage(path: String, modifier: Modifier = Modifier, refreshMs: Long = 0
 }
 
 @Composable
-fun CamMessage(text: String) = Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-    Icon(Icons.Default.VideocamOff, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-    Text(text, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+fun CamMessage(text: String, onBlack: Boolean = false) = Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    val color = if (onBlack) androidx.compose.ui.graphics.Color(0xFFDADCE0) else MaterialTheme.colorScheme.onSurfaceVariant
+    Icon(Icons.Default.VideocamOff, null, tint = color)
+    Text(text, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, color = color)
 }
+
+/** The place of the picture with a message instead of it. */
+@Composable
+fun CamBox(text: String, modifier: Modifier) = Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) { CamMessage(text) }
 
 /**
  * Živý MJPEG (`/rpicore/videostream/mjpeg`) – multipart se čte po snímcích podle značek JPEG SOI/EOI,
  * takže nezáleží na hlavičkách částí. Stream běží jen při viditelné obrazovce; po chybě se po 3 s obnoví.
  */
 @Composable
-fun MjpegView(path: String, modifier: Modifier = Modifier, active: Boolean = true, onError: (String?) -> Unit = {}) {
+fun MjpegView(path: String, modifier: Modifier = Modifier, active: Boolean = true, problem: String? = null, onError: (String?) -> Unit = {}) {
     val g = LocalGraph.current
     var img by remember { mutableStateOf<ImageBitmap?>(null) }
     var err by remember { mutableStateOf<String?>(null) }
@@ -162,8 +177,10 @@ fun MjpegView(path: String, modifier: Modifier = Modifier, active: Boolean = tru
     }
     Box(modifier.onGloballyPositioned { onScreen = !it.boundsInWindow().isEmpty }.background(androidx.compose.ui.graphics.Color.Black), contentAlignment = Alignment.Center) {
         val i = img
-        if (i != null) Image(i, "Živý obraz z kamery", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-        else if (err != null) CamMessage(err!!) else androidx.compose.material3.CircularProgressIndicator(Modifier.size(28.dp))
+        // The connection stays open even when the camera gives nothing; the last picture would look like a live one.
+        if (problem != null) CamMessage(problem, onBlack = true)
+        else if (i != null) Image(i, "Živý obraz z kamery", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+        else if (err != null) CamMessage(err!!, onBlack = true) else androidx.compose.material3.CircularProgressIndicator(Modifier.size(28.dp))
     }
 }
 

@@ -35,6 +35,7 @@ import cz.rpicore.app.core.json.strings
 import cz.rpicore.app.core.json.get
 import cz.rpicore.app.core.json.stripAnsi
 import cz.rpicore.app.core.model.ModStatus
+import cz.rpicore.app.core.model.Modules
 import cz.rpicore.app.core.model.Perm
 import kotlinx.coroutines.delay
 
@@ -61,12 +62,12 @@ fun SystemScreen(go: (String) -> Unit) {
         item { Header(s?.host?.hostname?.let { raw(it) } ?: "Systém") }
         val st = s ?: run { item { Spinner() }; return@ListScreen }
         item { InfoRow("CPU", "${fmt0(st.stats.cpuPercent)} %") }
-        item { InfoRow("Teplota", "${fmt1(st.stats.cpuTemp)} °C") }
+        item { InfoRow("Teplota", "${fmt1(st.stats.cpuTemp?.takeIf { it > 0 })} °C") }
         item { InfoRow("RAM", "${fmt0(st.stats.ramPercent)} %") }
         item { InfoRow("Disk", "${fmt0(st.stats.diskPercent)} % · ${fmt1(st.stats.diskFreeGb)} GB") }
         item { InfoRow("Běží", uptime(st.host.uptimeS)) }
         if (st.host.ip.isNotBlank()) item { InfoRow("IP", st.host.ip) }
-        if (st.advice.stressed) item { Note("Pi je přetížené: " + st.advice.issues.joinToString(", ")) }
+        if (st.advice.stressed) item { Note("Pi je přetížené: " + st.advice.reasons.joinToString(", ")) }
         if (console) item {
             val on = fan.data?.get("on").bool == true
             SwitchButton(checked = on, enabled = fan.data != null && !actions.isBusy("fan"), modifier = Modifier.fillMaxWidth(),
@@ -104,13 +105,13 @@ fun ModulesScreen() {
         val st = s ?: run { item { Spinner() }; return@ListScreen }
         val can = st.can(Perm.MODULES)
         if (can) item { Note("Klepnutí = start/stop, podržení = restart") }
-        st.modules.values.sortedBy { it.name }.forEach { m ->
+        st.modules.values.sortedWith(compareBy(Modules.byTitle) { it.name }).forEach { m ->
             val running = m.status == ModStatus.RUNNING
             // webui obsluhuje i tyhle hodinky – vypnout by se dalo jen jednou.
             val locked = !can || m.name == "webui" || actions.isBusy("m:${m.name}")
             item {
                 Button(onClick = {
-                    actions.run("m:${m.name}", if (running) "${m.name} zastaven" else "${m.name} spuštěn", onDone = { g.server.refreshSoon() }) {
+                    actions.run("m:${m.name}", "${Modules.title(m.name)}: " + if (running) "zastaveno" else "spuštěno", onDone = { g.server.refreshSoon() }) {
                         g.api.module(if (running) "stop" else "start", m.name)
                     }
                 }, onLongClick = if (locked) null else ({ restart = m.name }), onLongClickLabel = "Restartovat",
@@ -121,13 +122,13 @@ fun ModulesScreen() {
                         ModStatus.ERROR -> MaterialTheme.colorScheme.error
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                     }) },
-                    label = { Text(m.name, maxLines = 1, overflow = TextOverflow.Ellipsis) })
+                    label = { Text(Modules.title(m.name), maxLines = 1, overflow = TextOverflow.Ellipsis) })
             }
         }
     }
     val r = restart
-    ConfirmDialog(r != null, "Restartovat $r?", onDismiss = { restart = null }) {
-        if (r != null) actions.run("m:$r", "$r restartován", onDone = { g.server.refreshSoon() }) { g.api.module("restart", r) }
+    ConfirmDialog(r != null, "Restartovat ${Modules.title(r.orEmpty())}?", onDismiss = { restart = null }) {
+        if (r != null) actions.run("m:$r", "${Modules.title(r)}: restartováno", onDone = { g.server.refreshSoon() }) { g.api.module("restart", r) }
     }
 }
 

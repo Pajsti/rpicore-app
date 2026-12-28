@@ -78,7 +78,7 @@ private fun dayLabel(d: LocalDate): String {
     return when (d) {
         today -> "Dnes"
         today.minusDays(1) -> "Včera"
-        else -> d.format(DateTimeFormatter.ofPattern("EEE d. M.", cz.rpicore.app.core.i18n.I18n.locale))
+        else -> d.format(cz.rpicore.app.core.i18n.I18n.dayFormat("EEE ", ""))
     }
 }
 
@@ -114,7 +114,7 @@ fun RecordingsCard(reloadKey: Int, actions: Actions) {
     LaunchedEffect(days, CameraFocus.atMs) {
         val focus = CameraFocus.atMs
         if (focus != null && items.isNotEmpty()) {
-            val best = items.filter { it.isVideo }.minByOrNull { minOf(kotlin.math.abs(it.startMs - focus), kotlin.math.abs(it.endMs - focus)) }
+            val best = items.filter { it.isVideo }.minWithOrNull(compareBy({ it.distance(focus) }, { it.kind != CamItem.Kind.CLIP }))
                 ?: items.minByOrNull { kotlin.math.abs(it.startMs - focus) }
             if (best != null) { day = best.day(); selected = best; zoomReq++; showReq++ }
             CameraFocus.atMs = null
@@ -122,7 +122,8 @@ fun RecordingsCard(reloadKey: Int, actions: Actions) {
     }
 
     SectionCard("Záznamy", Icons.Default.History, subtitle = items.takeIf { it.isNotEmpty() }?.let {
-        "${it.count { i -> i.isVideo }} záznamů · ${it.count { i -> !i.isVideo }} snímků · ${days.size} dní"
+        listOf(plural(it.count { i -> i.isVideo }, "záznam", "záznamy", "záznamů"), plural(it.count { i -> !i.isVideo }, "snímek", "snímky", "snímků"),
+            plural(days.size, "den", "dny", "dní")).joinToString(" · ")
     }, actions = { SmallIconButton(Icons.Default.Refresh, "Obnovit", { recs.reload(); snaps.reload() }) }) {
         when {
             recs.data == null && recs.error != null -> { ErrorCard(recs.error!!) { recs.reload() }; return@SectionCard }
@@ -171,8 +172,8 @@ fun RecordingsCard(reloadKey: Int, actions: Actions) {
                 val next = dayItems.firstOrNull { it.startMs > sel.startMs && (it.isVideo || dayItems.none { v -> v.isVideo }) }
                 IconButton(onClick = { prev?.let { selected = it } }, enabled = prev != null) { Icon(Icons.Default.SkipPrevious, "Předchozí") }
                 Column(Modifier.weight(1f)) {
-                    Text("${sel.kind.label} · ${sel.startMs.local().format(HMS)}", style = MaterialTheme.typography.titleSmall)
-                    Text(listOfNotNull(sel.takeIf { it.isVideo }?.let { "${it.durationMs / 1000} s" }, sel.sizeStr.ifBlank { null }).joinToString(" · "),
+                    Text("${sel.kind.label} · ${sel.atMs.local().format(HMS)}", style = MaterialTheme.typography.titleSmall)
+                    Text(listOfNotNull(sel.takeIf { it.isVideo }?.let { "${it.durationMs / 1000} s" }, dec(sel.sizeStr).ifBlank { null }).joinToString(" · "),
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 IconButton(onClick = { confirm.ask("Smazat ${raw(sel.name)}?") {
@@ -187,15 +188,15 @@ fun RecordingsCard(reloadKey: Int, actions: Actions) {
         // Seznam jen pro vybraný den: posledních 5, další po klepnutí na „Zobrazit více“.
         val videos = dayItems.filter { it.isVideo }.reversed()
         val lone = dayItems.filter { s -> !s.isVideo && videos.none { v -> CamFiles.snapshotFor(v, listOf(s)) != null } }.reversed()
-        val rows = (videos + lone).sortedByDescending { it.startMs }
+        val rows = (videos + lone).sortedByDescending { it.atMs }
         var shown by remember(day) { mutableIntStateOf(5) }
         // vybraný záznam (z osy / oznámení) musí být v seznamu vidět
         val selIdx = rows.indexOf(selected)
         val limit = maxOf(shown, selIdx + 1)
         rows.take(limit).forEach { it0 ->
             val thumb = if (it0.isVideo) CamFiles.snapshotFor(it0, dayItems.filter { s -> !s.isVideo }) else it0
-            ListRow("${it0.startMs.local().format(HM)} · ${it0.kind.label}",
-                if (it0.isVideo) "${it0.durationMs / 1000} s · ${it0.sizeStr}" else it0.sizeStr,
+            ListRow("${it0.atMs.local().format(HM)} · ${it0.kind.label}",
+                if (it0.isVideo) "${it0.durationMs / 1000} s · ${dec(it0.sizeStr)}" else dec(it0.sizeStr),
                 if (it0.isVideo) Icons.Default.PlayCircle else Icons.Default.Image, onClick = { selected = it0; showReq++ },
                 leading = thumb?.let { t -> { ServerImage(g.api.downloadPath(t.path, true), Modifier.size(64.dp, 48.dp).clip(MaterialTheme.shapes.small), contentScale = ContentScale.Crop) } }) {
                 if (it0 == selected) Icon(Icons.Default.GraphicEq, "Přehrává se", tint = MaterialTheme.colorScheme.primary)
@@ -296,7 +297,7 @@ private fun DayTimeline(day: LocalDate, items: List<CamItem>, selected: CamItem?
                 val t = viewStart + (o.x / size.width * viewLen).toLong()
                 val tol = maxOf(viewLen / 70, 15_000L)
                 val hit = items.filter { it.isVideo && t in (it.startMs - tol)..(it.endMs + tol) }
-                    .minByOrNull { if (t in it.startMs..it.endMs) 0 else minOf(kotlin.math.abs(it.startMs - t), kotlin.math.abs(it.endMs - t)) }
+                    .minByOrNull { it.distance(t) }
                     ?: items.filter { kotlin.math.abs(it.startMs - t) < tol }.minByOrNull { kotlin.math.abs(it.startMs - t) }
                 hit?.let(onPick)
             }
@@ -368,10 +369,10 @@ private fun RecordingPlayer(item: CamItem, low: Boolean, onPosition: (Long?) -> 
     DisposableEffect(item.path) { onDispose { opened?.close(); g.leaveClip(item) } }
     val box = Modifier.fillMaxWidth().aspectRatio(4 / 3f).clip(MaterialTheme.shapes.medium).background(Color.Black)
     when {
-        error != null -> { Box(box, contentAlignment = Alignment.Center) { CamMessage("Záznam nejde načíst: $error") }; return }
+        error != null -> { Box(box, contentAlignment = Alignment.Center) { CamMessage("Záznam nejde načíst: $error", onBlack = true) }; return }
         !allowBig -> { Box(box, contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                CamMessage("Velký záznam (${item.sizeStr})")
+                CamMessage("Velký záznam (${dec(item.sizeStr)})", onBlack = true)
                 Button(onClick = { allowBig = true }) { Text("Načíst a přehrát") }
             } }; return }
         opened == null -> { Box(box, contentAlignment = Alignment.Center) { CircularProgressIndicator() }; return }
@@ -497,7 +498,7 @@ private fun RecordingPlayer(item: CamItem, low: Boolean, onPosition: (Long?) -> 
                 }
             }
         }
-        Text("${mmss(pos / 1000.0)} / ${mmss(dur / 1000.0)}", style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
+        Text("${mmss(pos / 1000.0)} / ${mmss(dur / 1000.0)}", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         FilterChip(showMotion, { showMotion = !showMotion; prefs.edit().putBoolean("clip_motion", showMotion).apply() }, { Text("Ukázat pohyb") },

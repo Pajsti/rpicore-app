@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cz.rpicore.app.core.i18n.I18n.raw
 import cz.rpicore.app.core.model.ModStatus
+import cz.rpicore.app.core.model.Modules
 import cz.rpicore.app.core.model.Perm
 import cz.rpicore.app.core.model.Status
 import cz.rpicore.app.ui.*
@@ -43,35 +44,38 @@ fun OverviewScreen() {
     Column {
         Text(raw(st.host.hostname.ifBlank { "RPIcore" }), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Text(listOfNotNull(st.host.ip.takeIf { it.isNotBlank() }, st.host.uptimeS.takeIf { it > 0 }?.let { "běží " + dur(it) },
-            "$running " + when (running) { 1 -> "modul"; in 2..4 -> "moduly"; else -> "modulů" } + " aktivních").joinToString(" · "),
+            plural(running, "aktivní modul", "aktivní moduly", "aktivních modulů")).joinToString(" · "),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+
+    st.configBroken?.let { Note("Soubor config.yaml se nepodařilo načíst. Tvoje úprava neplatí, je uložená jako ${raw(it)}", NoteKind.ERR) }
 
     val x = st.stats
     val tiles: List<@Composable (Modifier) -> Unit> = listOf(
         { m -> StatTile(Icons.Default.Memory, "CPU", fmt(x.cpuPercent, 0, " %"), x.cpuFreqMhz?.let { "${it.toInt()} MHz" } ?: "", x.cpuPercent, levelColor(x.cpuPercent, 70.0, 90.0), m) },
-        { m -> StatTile(Icons.Default.Thermostat, "Teplota", fmt(x.cpuTemp, 1, " °C"), x.cpuTemp.let { t -> when { t == null -> ""; t >= 80 -> "Přehřívá se!"; t >= 65 -> "Teplé"; else -> "V pořádku" } }, x.cpuTemp, levelColor(x.cpuTemp, 65.0, 80.0), m) },
+        { m -> StatTile(Icons.Default.Thermostat, "Teplota", fmt(x.cpuTemp?.takeIf { it > 0 }, 1, " °C"), x.cpuTemp.let { t -> when { t == null || t <= 0 -> ""; t >= 80 -> "Přehřívá se!"; t >= 65 -> "Teplé"; else -> "V pořádku" } }, x.cpuTemp, levelColor(x.cpuTemp, 65.0, 80.0), m) },
         { m -> StatTile(Icons.Default.Dns, "RAM", fmt(x.ramPercent, 0, " %"), "${x.ramUsedMb?.toInt() ?: 0} / ${x.ramTotalMb?.toInt() ?: 0} MB", x.ramPercent, levelColor(x.ramPercent, 75.0, 90.0), m) },
         { m -> StatTile(Icons.Default.Storage, "Disk", fmt(x.diskPercent, 0, " %"), "${fmt(x.diskFreeGb, 1, "")} GB volno", x.diskPercent, levelColor(x.diskPercent, 80.0, 92.0), m) },
     )
     TileGrid(tiles)
 
     if (st.advice.issues.isNotEmpty()) {
-        Note("Vysoká zátěž: " + st.advice.issues.joinToString(", ") +
-            st.advice.candidates.takeIf { it.isNotEmpty() }?.let { c -> "\nZvaž zastavení: " + c.joinToString { Pages.moduleTitle(it.first) } }.orEmpty(), NoteKind.WARN)
+        Note("Vysoká zátěž: " + st.advice.reasons.joinToString(", ") +
+            st.advice.candidates.take(3).takeIf { it.isNotEmpty() }?.let { c -> "\nZvaž zastavení: " + c.joinToString { Pages.moduleTitle(it.first) } }.orEmpty(), NoteKind.WARN)
     }
 
     st.climate?.let { ClimateWidget(it) }
 
     if ("fishfeeder" in st.available && st.can(Perm.FEEDER)) FeederWidget(st, actions)
     if (st.running("camera") && st.can(Perm.VIEW_STREAM)) SectionCard("Kamera", Icons.Default.Videocam, actions = { TextButton(onClick = { nav("camera") }) { Text("Otevřít") } }) {
-        ServerImage("/rpicore/snapshot", Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(MaterialTheme.shapes.medium), refreshMs = 8_000,
-            fallback = "Kamera teď neposílá obraz (režim Doma?)")
+        val box = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(MaterialTheme.shapes.medium)
+        val problem = st.camera?.problem
+        if (problem != null) CamBox(problem, box) else ServerImage("/rpicore/snapshot", box, refreshMs = 8_000, fallback = "Kamera teď neposílá obraz")
     }
     if (st.running("media") && st.can(Perm.MODULES)) MediaWidget(actions)
 
     val all = (st.available + st.modules.keys).toSet().filter { it != "tailscale" }
-        .sortedWith(compareByDescending<String> { st.running(it) }.thenBy { Pages.moduleTitle(it).lowercase() })
+        .sortedWith(compareByDescending<String> { st.running(it) }.then(Modules.byTitle))
     SectionCard("Moduly", Icons.Default.Apps, subtitle = "$running běží / ${all.size}") {
         for (n in all) {
             val m = st.module(n)
@@ -109,7 +113,7 @@ private fun FeederWidget(st: Status, actions: Actions) {
 fun FeedButton(feeding: Boolean, actions: Actions) {
     val g = LocalGraph.current
     val confirm = rememberConfirm()
-    if (feeding) Button(onClick = { actions.run("feedstop", "Krmení přerušeno") { g.api.stopFeeding() } }, Modifier.fillMaxWidth(),
+    if (feeding) Button(onClick = { actions.run("feedstop", "Krmení přerušeno") { g.api.stopFeeding() } }, Modifier.fillMaxWidth().heightIn(min = 52.dp),
         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error), enabled = !actions.isBusy("feedstop")) {
         Icon(Icons.Default.Stop, null); Spacer(Modifier.width(6.dp)); Text("Přerušit krmení")
     } else Button(onClick = { confirm.ask("Nakrmit teď?", "Spustí jedno krmení podle nastaveného cyklu.", danger = false) {

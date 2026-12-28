@@ -37,8 +37,11 @@ private val RpiLight = lightColorScheme(
 )
 
 @Composable
+fun isDark(mode: ThemeMode) = when (mode) { ThemeMode.SYSTEM -> isSystemInDarkTheme(); ThemeMode.DARK -> true; ThemeMode.LIGHT -> false }
+
+@Composable
 fun RpicoreTheme(mode: ThemeMode, dynamic: Boolean, content: @Composable () -> Unit) {
-    val dark = when (mode) { ThemeMode.SYSTEM -> isSystemInDarkTheme(); ThemeMode.DARK -> true; ThemeMode.LIGHT -> false }
+    val dark = isDark(mode)
     val ctx = LocalContext.current
     val scheme: ColorScheme = when {
         dynamic && Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)

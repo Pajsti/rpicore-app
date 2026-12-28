@@ -48,12 +48,50 @@ CAMERA_PERMS = {"get_mode": "view_stream", "get_status_info": "view_stream",
 BLOCKED = {"start", "stop", "restart", "load", "unload", "configure"}
 COOKIE = "rpicore_sess"
 
-# 1x1 JPEG / PNG placeholders
-JPEG = base64.b64decode(
-    "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////"
-    "////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAA"
-    "AAAAAAAAAP/aAAgBAQABPxA=")
-PNG = base64.b64decode(
+# The camera's picture: 160x120, a block moving from left to right in four steps
+JPEGS = [base64.b64decode(s) for s in (
+    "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",
+)]
+PNG = base64.b64decode(        # 1x1
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
 
 
@@ -76,6 +114,8 @@ class State:
             {"ts": "2026-11-30T07:01:00", "source": "plán", "result": "ok", "cycles": 2}]}
         self.camera_mode = "away"
         self.motion_count = 0
+        self.fan = False
+        self.mytail = {"funnel": False, "lan": True, "exit": True}
         self.zones = []
         self.controls = {"focus_auto": True, "focus": 0, "exposure_auto": True, "exposure": 156,
                          "brightness": 0, "contrast": 128, "power_line": 50}
@@ -149,7 +189,7 @@ def make_handler(st: State):
                     self.send_header(k, v)
                 self.end_headers()
                 self.wfile.write(body)
-            except (BrokenPipeError, ConnectionResetError):
+            except OSError:
                 pass
 
         def _json(self, data, code=200, extra=None):
@@ -212,11 +252,11 @@ def make_handler(st: State):
             if p == "/api/files/download":
                 if not self._perm("files"):
                     return
-                return self._send(200, "image/jpeg", JPEG)
+                return self._send(200, "image/jpeg", JPEGS[0])
             if p in ("/rpicore/snapshot", "/camera-snapshot"):
                 if not self._perm("view_stream"):
                     return
-                return self._send(200, "image/jpeg", JPEG, [("Cache-Control", "no-store")])
+                return self._send(200, "image/jpeg", JPEGS[0], [("Cache-Control", "no-store")])
             if p in ("/rpicore/videostream/mjpeg", "/camera-stream"):
                 if not self._perm("view_stream"):
                     return
@@ -331,9 +371,30 @@ def make_handler(st: State):
                 if not self._perm("console"):
                     return
                 return self._json({"ok": True, "stdout": "", "stderr": "", "exit_code": 0})
+            if p == "/api/system":
+                if not self._perm("console"):
+                    return
+                return self._json(self._system(body))
             return self._json({"ok": False, "error": "not found"}, 404)
 
         # ── pieces ──
+        def _system(self, body):
+            a = body.get("action")
+            if a in ("reboot", "poweroff"):
+                return {"ok": True, "message": "Restartuji RPi…" if a == "reboot" else "Vypínám RPi…"}
+            if a in ("fan", "fan_on", "fan_off"):
+                st.fan = {"fan_on": True, "fan_off": False}.get(a, st.fan)
+                return {"ok": True, "on": st.fan, "text": "manual on" if st.fan else "auto"}
+            if a in ("mytail", "mytail_set"):
+                if a == "mytail_set":
+                    if body.get("key") not in st.mytail:
+                        return {"ok": False, "error": "neznámý přepínač"}
+                    st.mytail[body["key"]] = bool(body.get("on"))
+                return {"ok": True, **st.mytail, "raw": ""}
+            if a in ("usb", "usb_reset"):
+                return {"ok": True, "state": "ok", "needs_reboot": False, "text": "USB Audio Device: OK", "fixed": False}
+            return {"ok": False, "error": f"unknown: {a}"}
+
         def _status(self):
             perms = st.perms_for(self.client_address[0])
             out = {
@@ -381,7 +442,7 @@ def make_handler(st: State):
                         "bluetooth": {"enabled": True, "mac": "AA:BB:CC:DD:EE:FF", "backend": "pipewire",
                                       "volume": 55}, "usb_dac": {"enabled": False},
                         "spotify": {"enabled": False}, "radio_stations": [
-                            {"name": "Jazz FM", "url": "http://media-ice.musicradio.com/JazzFMMP3"}]}
+                            {"name": "Radio Paradise", "url": "http://stream.radioparadise.com/mp3-128"}]}
             if mod == "camera":
                 return {"mode": st.camera_mode, "motion": {"enabled": True, "sensitivity": 25,
                                                            "cooldown": 5, "record": False, "zones": st.zones},
@@ -518,11 +579,11 @@ def make_handler(st: State):
             self.send_header("Cache-Control", "no-cache, no-store")
             self.end_headers()
             try:
-                for _ in range(600):
-                    self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + JPEG + b"\r\n")
+                for n in range(600):
+                    self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + JPEGS[n // 3 % 4] + b"\r\n")
                     self.wfile.flush()
                     time.sleep(0.2)
-            except (BrokenPipeError, ConnectionResetError):
+            except OSError:
                 pass
 
         def _sse_head(self):

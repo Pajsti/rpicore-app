@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">RPIcore</string>
+    <string name="widget_climate">RPIcore – klima</string>
+    <string name="widget_media">RPIcore – média</string>
+    <string name="widget_feeder">RPIcore – krmítko</string>
+    <string name="widget_wled">RPIcore – LED pásek</string>
+    <string name="widget_overview">RPIcore – přehled</string>
     <string name="widget_climate_desc">Klima – teplota, vlhkost, tlak</string>
     <string name="widget_media_desc">Média – co hraje a ovládání</string>
     <string name="widget_feeder_desc">Krmítko – příští krmení</string>

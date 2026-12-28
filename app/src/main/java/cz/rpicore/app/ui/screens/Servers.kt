@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -26,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHost
 import cz.rpicore.app.ui.i18n.Text
+import cz.rpicore.app.ui.rememberActions
 import cz.rpicore.app.ui.rememberAppScope
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cz.rpicore.app.core.i18n.I18n.raw
 import cz.rpicore.app.core.data.EndpointMode
+import cz.rpicore.app.core.model.Perm
 import cz.rpicore.app.core.net.AuthState
 import cz.rpicore.app.core.net.CleartextPolicy
 import cz.rpicore.app.core.net.EndpointId
@@ -67,7 +68,7 @@ fun OnboardingScreen() {
     val snack = LocalSnackbar.current
     androidx.compose.material3.Scaffold(snackbarHost = { cz.rpicore.app.ui.i18n.TrSnackbarHost(snack) }) { pad ->
         Box(Modifier.fillMaxSize().padding(pad), contentAlignment = Alignment.TopCenter) {
-            Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().verticalScroll(rememberScrollState()).safeDrawingPadding().padding(16.dp),
+            Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text("RPIcore", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                 Text("Připojení k domácímu serveru. Zadej lokální adresu (doma) a adresu přes Tailscale (venku) – appka mezi nimi přepíná sama.",
@@ -89,7 +90,7 @@ fun ServersScreen() {
     val scope = rememberCoroutineScope()
 
     SectionCard("Aktivní připojení", Icons.Default.VpnLock) {
-        for (id in EndpointId.entries) {
+        for (id in EndpointId.entries - EndpointId.PHONE) {      // only the watch connects through the phone
             val h = ep.health(id)
             val cfg = ep.configs[id]
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -113,7 +114,7 @@ fun ServersScreen() {
         status?.let { s ->
             KeyValue("Server", raw(s.host.hostname))
             KeyValue("Tvoje IP", s.clientIp, mono = true)
-            KeyValue("Oprávnění", if (s.isAdmin) "admin (vše)" else s.perms.joinToString().ifBlank { "žádná – viz Přístup (S-6)" })
+            KeyValue("Oprávnění", if (s.isAdmin) "admin (vše)" else s.perms.joinToString { Perm.LABELS[it] ?: it }.ifBlank { "žádná – nastavíš je v Přístupu" })
         }
         KeyValue("Přihlášení", when (auth) {
             AuthState.Ok -> "OK"; AuthState.NeedPassword -> "chybí heslo"; AuthState.InvalidPassword -> "heslo odmítnuto"
@@ -128,22 +129,25 @@ fun ServersScreen() {
 @Composable
 private fun ServicesCard() {
     val g = LocalGraph.current
-    val snack = LocalSnackbar.current
+    val actions = rememberActions()
     val scope = rememberAppScope()
     val st = g.settings.current
     var wled by rememberSaveable { mutableStateOf(st.wledUrl) }
     var phL by rememberSaveable { mutableStateOf(st.piholeLocalUrl) }
     var phT by rememberSaveable { mutableStateOf(st.piholeTailscaleUrl) }
     SectionCard("Další služby", Icons.Default.Lightbulb) {
-        Field("WLED LED pásek", wled, { wled = it }, placeholder = "http://192.168.1.60",
+        Field("WLED LED pásek", wled, { wled = it }, placeholder = "http://192.168.1.60", uri = true,
             hint = "Prázdné = skrýt tlačítko žárovky v horní liště")
-        Field("Pi-hole doma", phL, { phL = it }, placeholder = "automaticky http://<server>/admin/")
-        Field("Pi-hole přes Tailscale", phT, { phT = it }, placeholder = "automaticky")
+        Field("Pi-hole doma", phL, { phL = it }, placeholder = "automaticky http://<server>/admin/", uri = true)
+        Field("Pi-hole přes Tailscale", phT, { phT = it }, placeholder = "automaticky", uri = true)
         Buttons {
             Button(onClick = {
                 scope.launch {
-                    g.settings.update { it.copy(wledUrl = wled.trim(), piholeLocalUrl = phL.trim(), piholeTailscaleUrl = phT.trim()) }
-                    snack.showSnackbar("Uloženo")
+                    fun full(u: String) = u.trim().let { if (it.isEmpty() || "://" in it) it else "http://$it" }
+                    wled = full(wled); phL = full(phL); phT = full(phT)
+                    val bad = listOf(wled, phL, phT).filter { it.isNotEmpty() }.firstNotNullOfOrNull { CleartextPolicy.validateBase(it).exceptionOrNull() }
+                    if (bad == null) g.settings.update { it.copy(wledUrl = wled, piholeLocalUrl = phL, piholeTailscaleUrl = phT) }
+                    actions.toast(bad?.message ?: "Uloženo")
                 }
             }) { Text("Uložit") }
         }
@@ -153,7 +157,7 @@ private fun ServicesCard() {
 @Composable
 private fun ServerForm(onboarding: Boolean) {
     val g = LocalGraph.current
-    val snack = LocalSnackbar.current
+    val actions = rememberActions()
     val scope = rememberAppScope()
     val st = g.settings.current
     var local by rememberSaveable { mutableStateOf(st.localUrl) }
@@ -166,10 +170,10 @@ private fun ServerForm(onboarding: Boolean) {
     val hasPw = g.credentials.password != null
 
     SectionCard("Adresy serveru", Icons.Default.Home) {
-        Field("Lokální adresa (doma)", local, { local = it }, placeholder = "http://192.168.1.x:8888",
+        Field("Lokální adresa (doma)", local, { local = it }, placeholder = "http://192.168.1.x:8888", uri = true,
             hint = "IP adresa nebo hostname Raspberry Pi v domácí síti, port 8888")
         ToggleRow("Používat lokální adresu", localEn, { localEn = it })
-        Field("Tailscale adresa (venku)", ts, { ts = it }, placeholder = "http://rpicore-tail:8888",
+        Field("Tailscale adresa (venku)", ts, { ts = it }, placeholder = "http://rpicore-tail:8888", uri = true,
             hint = "MagicDNS jméno nebo 100.x.y.z (šifrováno tunelem), případně https://…ts.net")
         ToggleRow("Používat Tailscale", tsEn, { tsEn = it })
         results.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
@@ -178,7 +182,7 @@ private fun ServerForm(onboarding: Boolean) {
                 busy = true
                 val prober = HttpProber(g.client.http)
                 results = listOf(EndpointId.LOCAL to local, EndpointId.TAILSCALE to ts).filter { it.second.isNotBlank() }.map { (id, u) ->
-                    val base = CleartextPolicy.validateBase(u).getOrElse { return@map "${id.label}: ${it.message}" }
+                    val base = CleartextPolicy.validateBase(u, CleartextPolicy.RPICORE_PORT).getOrElse { return@map "${id.label}: ${it.message}" }
                     val r = prober.probe(id, base)
                     "${id.label}: " + if (r.ok) "✓ rpicore odpovídá (${r.latencyMs} ms)" else "✗ ${r.error}"
                 }
@@ -198,9 +202,10 @@ private fun ServerForm(onboarding: Boolean) {
             scope.launch {
                 busy = true
                 try {
-                    val lv = local.takeIf { it.isNotBlank() }?.let { CleartextPolicy.validateBase(it).getOrThrow().toString().trimEnd('/') } ?: ""
-                    val tv = ts.takeIf { it.isNotBlank() }?.let { CleartextPolicy.validateBase(it).getOrThrow().toString().trimEnd('/') } ?: ""
+                    val lv = local.takeIf { it.isNotBlank() }?.let { CleartextPolicy.validateBase(it, CleartextPolicy.RPICORE_PORT).getOrThrow().toString().trimEnd('/') } ?: ""
+                    val tv = ts.takeIf { it.isNotBlank() }?.let { CleartextPolicy.validateBase(it, CleartextPolicy.RPICORE_PORT).getOrThrow().toString().trimEnd('/') } ?: ""
                     if (lv.isEmpty() && tv.isEmpty()) throw IllegalArgumentException("Zadej aspoň jednu adresu")
+                    local = lv; ts = tv
                     g.settings.update { it.copy(localUrl = lv, tailscaleUrl = tv, localEnabled = localEn, tailscaleEnabled = tsEn) }
                     g.endpoints.applySettings(g.settings.current)
                     g.endpoints.awaitActive(8_000) ?: throw RpiError.Unreachable("Ani jedna adresa neodpovídá jako rpicore")
@@ -213,9 +218,9 @@ private fun ServerForm(onboarding: Boolean) {
                     }
                     g.settings.update { it.copy(onboarded = true, serverFingerprint = s.host.hostname) }
                     pw = ""
-                    snack.showSnackbar("Připojeno k ${raw(s.host.hostname)}")
+                    actions.toast("Připojeno k ${raw(s.host.hostname)}")
                 } catch (e: Exception) {
-                    snack.showSnackbar(when (e) {
+                    actions.toast(when (e) {
                         is RpiError.Unauthorized -> "Server vyžaduje heslo"
                         is IllegalStateException -> e.message ?: "Chyba"
                         else -> e.userMessage()
@@ -227,7 +232,7 @@ private fun ServerForm(onboarding: Boolean) {
             Text(if (onboarding) "Připojit" else "Uložit a připojit")
         }
         if (!onboarding && hasPw) TextButton(onClick = {
-            scope.launch { g.client.logout(); g.server.clear(); snack.showSnackbar("Odhlášeno, heslo smazáno") }
+            scope.launch { g.client.logout(); g.server.clear(); actions.toast("Odhlášeno, heslo smazáno") }
         }) { Text("Odhlásit a smazat heslo") }
     }
 }

@@ -50,6 +50,12 @@ class CleartextPolicyTest {
     }
     @Test fun validateBaseNormalises() {
         assertEquals("http://192.168.1.50:8888/", CleartextPolicy.validateBase("192.168.1.50:8888").getOrThrow().toString())
+        fun server(s: String) = CleartextPolicy.validateBase(s, CleartextPolicy.RPICORE_PORT).getOrThrow().toString()
+        assertEquals("http://192.168.1.50:8888/", server("192.168.1.50"))
+        assertEquals("http://rpicore-tail:8888/", server(" rpicore-tail/login "))
+        assertEquals("http://192.168.1.50:9000/", server("192.168.1.50:9000"))
+        assertEquals("https://pi.example.ts.net/", server("https://pi.example.ts.net"))
+        assertEquals("http://192.168.1.60/", CleartextPolicy.validateBase("192.168.1.60").getOrThrow().toString())
         assertTrue(CleartextPolicy.validateBase("http://example.com:8888").isFailure)
         assertTrue(CleartextPolicy.validateBase("").isFailure)
     }

@@ -39,7 +39,7 @@ class ControlPump(
                 values = emptyMap(); save = false; done = emptyList()
                 val ok = try {
                     val errs = send(v, s)
-                    if (s) onMessage(if (errs.isEmpty()) "Nastaveno" else "Kamera nepřijala: " + errs.joinToString())
+                    if (s) onMessage(if (errs.isEmpty()) "Nastaveno" else "Kamera nepřijala: " + errs.joinToString { CONTROLS[it] ?: it })
                     true
                 } catch (e: CancellationException) { throw e
                 } catch (e: Exception) { if (s) onMessage(e.userMessage()); false }
@@ -48,6 +48,9 @@ class ControlPump(
         } finally { busy = false }
     }
 }
+
+private val CONTROLS = mapOf("focus_auto" to "automatické ostření", "focus" to "ostření", "exposure_auto" to "automatická expozice",
+    "exposure" to "expozice", "brightness" to "jas obrazu", "contrast" to "kontrast", "power_line" to "frekvence sítě")
 
 /** Prvek obrazu kamery: [key] v nastavení, [out] převede hodnotu na posuvníku na tu pro server. */
 class ImageControl<T>(private val key: String, init: T, private val pump: ControlPump, private val out: (T) -> Any? = { it }) {

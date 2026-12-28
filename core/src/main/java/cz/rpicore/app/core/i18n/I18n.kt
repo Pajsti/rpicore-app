@@ -3,6 +3,7 @@ package cz.rpicore.app.core.i18n
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
@@ -20,6 +21,10 @@ object I18n {
 
     val isEnglish get() = lang == "en"
     val locale: Locale get() = if (isEnglish) Locale.UK else Locale.forLanguageTag("cs-CZ")
+
+    /** Day and month the way this language writes them, with the time: "28. 12. 19:33" / "28 Dec 19:33". */
+    fun dayFormat(before: String = "", after: String = " H:mm"): DateTimeFormatter =
+        DateTimeFormatter.ofPattern(before + (if (isEnglish) "d MMM" else "d. M.") + after, locale)
 
     /** "system" | "cs" | "en" → the language to use. */
     fun resolve(setting: String?): String = when (setting) {
@@ -51,8 +56,17 @@ object I18n {
         Regex("Cyklus (\\d+) z (\\d+)") to "Cycle $1 of $2",
         Regex("(?<![\\p{L}])[dD]en (\\d+) z (\\d+)") to "day $1 of $2",
         Regex("(?<![\\p{L}])Den (\\d+)(?![\\p{L}])") to "Day $1",
-        Regex("(\\d+) (skladeb|skladby|skladba|skl\\.)(?![\\p{L}])") to "$1 tracks",
+        Regex("(?<![\\p{L}])den (\\d+)(?![\\p{L}])") to "day $1",
     )
+    /** "1 skladba" → "1 track", "5 skladeb" → "5 tracks". */
+    private val counted = listOf(
+        "skladeb|skladby|skladba|skl\\." to "track", "souborů|soubory|soubor" to "file",
+        "složek|složky|složka" to "folder", "cyklů|cykly|cyklus" to "cycle", "událostí|události|událost" to "event",
+        "záznamů|záznamy|záznam" to "recording", "snímků|snímky|snímek" to "snapshot", "dní|dny|den" to "day",
+    ).map { (forms, en) -> Regex("(\\d+) (?:$forms)(?!\\p{L})") to en }
+    /** A short word, only when it stands alone: "Síť: restartováno", "Média, Síť". */
+    private val alone = Regex("(^|[:,·] )(\\p{L}{2,3})(?=$|[:,]| [·★])")
+    private val quotes = Regex("„([^“”]*)“")
     private val cache = ConcurrentHashMap<String, String>()
 
     /** Marks data in a text for [tr]: "Smazat ${raw(name)}?". Only for texts that are shown through [tr]. */
@@ -76,16 +90,21 @@ object I18n {
         }
     }
 
+    /** A value inside a text can have known words in it, a path or an address can't. */
+    private fun value(s: String) = if (s.any { it in "/\\@" }) s else translate(s)
+
     private fun fromTemplate(core: String): String? {
         for ((re, v) in templates) {
             val m = re.matchEntire(core) ?: continue
             val parts = v.split("{}")
             return buildString {
-                parts.forEachIndexed { i, p -> append(p); m.groupValues.getOrNull(i + 1)?.let { if (i < parts.size - 1) append(translate(it)) } }
+                parts.forEachIndexed { i, p -> append(p); m.groupValues.getOrNull(i + 1)?.let { if (i < parts.size - 1) append(value(it)) } }
             }
         }
         return null
     }
+
+    private fun known(word: String) = dict[word.lowercase()]?.let { matchCase(word, it) } ?: word
 
     fun tr(s: String): String {
         if (s.indexOf(OPEN) < 0) return translate(s)
@@ -104,7 +123,9 @@ object I18n {
         val out = dict[core.lowercase()]?.let { matchCase(core, it) } ?: fromTemplate(core)?.let { matchCase(core, it) } ?: run {
             var o = core
             for ((r, rep) in patterns) o = r.replace(o, rep)
-            phraseRe.replace(o) { m -> dict[m.value.lowercase()]?.let { matchCase(m.value, it) } ?: m.value }
+            for ((r, en) in counted) o = r.replace(o) { m -> m.groupValues[1].let { n -> "$n $en" + if (n == "1") "" else "s" } }
+            o = alone.replace(o) { m -> m.groupValues[1] + known(m.groupValues[2]) }
+            quotes.replace(phraseRe.replace(o) { m -> known(m.value) }, "“$1”")
         }
         val res = lead + out + trail
         if (cache.size < 4000) cache[s] = res

@@ -43,7 +43,7 @@ import kotlinx.serialization.json.JsonObject
 private val IDEM = RequestClass.IDEMPOTENT_WRITE
 private val UNSAFE = RequestClass.UNSAFE
 
-private fun isDash(u: String) = Regex("""\.mpd(\?|$)|/dash/""", RegexOption.IGNORE_CASE).containsMatchIn(u)
+internal fun isDash(u: String) = Regex("""\.mpd(\?|$)|/dash/""", RegexOption.IGNORE_CASE).containsMatchIn(u)
 
 @Composable
 fun MediaScreen() {
@@ -229,7 +229,7 @@ private fun QueueCard(actions: Actions) {
     val confirm = rememberConfirm()
     val items = q.data?.get("items").objects()
     val cur = q.data?.get("current").int
-    SectionCard("Fronta", Icons.AutoMirrored.Filled.QueueMusic, subtitle = if (items.isNotEmpty()) "${items.size} skl." else null, actions = {
+    SectionCard("Fronta", Icons.AutoMirrored.Filled.QueueMusic, subtitle = if (items.isNotEmpty()) plural(items.size, "skladba", "skladby", "skladeb") else null, actions = {
         if (items.isNotEmpty()) SmallIconButton(Icons.Default.DeleteSweep, "Vymazat frontu", { confirm.ask("Vymazat celou frontu?") {
             actions.run("qclear", "Fronta vymazána", onDone = { q.reload() }) { g.api.media("queue_clear", cls = IDEM) } } })
     }) {
@@ -265,7 +265,7 @@ private fun SpotifyQueueCard() {
     val m = s?.media
     val q = rememberLoad("spq", "${m?.title}|${m?.artist}|${m?.shuffle}") { g.api.spotifyQueue(20).obj ?: JsonObject(emptyMap()) }
     val up = q.data?.get("upcoming").objects()
-    SectionCard("Fronta", Icons.AutoMirrored.Filled.QueueMusic, subtitle = if (up.isNotEmpty()) "${up.size} skl." else null) {
+    SectionCard("Fronta", Icons.AutoMirrored.Filled.QueueMusic, subtitle = if (up.isNotEmpty()) plural(up.size, "skladba", "skladby", "skladeb") else null) {
         Text("Fronta Spotify – pořadí měníš v aplikaci Spotify.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (q.data == null && q.error != null) ErrorCard(q.error!!) { q.reload() }
         Column(Modifier.heightIn(max = 360.dp).verticalScrollSafe()) {
@@ -358,7 +358,7 @@ private fun RadioCard(cfg: JsonObject?, running: Boolean, actions: Actions, relo
         if (running) {
             Divider()
             Field("Název", n, { n = it }, placeholder = "Radiožurnál")
-            Field("URL streamu", u, { u = it }, placeholder = "https://…", hint = "Přímý MP3/AAC stream. Adresy najdeš na radio-browser.info.")
+            Field("URL streamu", u, { u = it }, uri = true, placeholder = "https://…", hint = "Přímý MP3/AAC stream. Adresy najdeš na radio-browser.info.")
             Button(onClick = {
                 val nn = n.trim(); val uu = u.trim()
                 if (nn.isEmpty() || uu.isEmpty()) { actions.toast("Vyplň název i URL"); return@Button }
@@ -384,7 +384,7 @@ private fun AudioOutCard(cfg: JsonObject, running: Boolean, actions: Actions) {
     SectionCard("Zvukový výstup", Icons.AutoMirrored.Filled.VolumeUp) {
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
             listOf("default" to "Výchozí", "dac" to "USB DAC", "bt" to "Bluetooth").forEachIndexed { i, (k, l) ->
-                SegmentedButton(mode == k, { mode = k }, SegmentedButtonDefaults.itemShape(i, 3)) { Text(l) }
+                SegmentedButton(mode == k, { mode = k }, SegmentedButtonDefaults.itemShape(i, 3), icon = {}) { Text(l) }
             }
         }
         if (mode == "dac") {
@@ -497,7 +497,7 @@ private fun SpotifyCard(cfg: JsonObject, actions: Actions) {
     var name by remember { mutableStateOf(sp?.get("name").str ?: "rpicore") }
     var br by remember { mutableIntStateOf(sp?.get("bitrate").int ?: 320) }
     SectionCard("Spotify Connect", Icons.Default.MusicNote) {
-        ToggleRow("Spotify Connect (librespot)", en, { en = it }, "V aplikaci Spotify se objeví jako „${raw(name)}“.")
+        ToggleRow("Spotify Connect", en, { en = it }, "V aplikaci Spotify se objeví jako „${raw(name)}“.")
         Field("Název zařízení", name, { name = it })
         if (sp?.get("engine").str == "soloist")
             Note("Spotify Soloist kvalitu nevolí – řídí ji aplikace Spotify (Nastavení › Kvalita zvuku, u Premium až Lossless).")
@@ -563,7 +563,7 @@ private fun MpdCard(cfg: JsonObject, running: Boolean, actions: Actions) {
         Field("Složka s hudbou", dir, { dir = it })
         Field("Port", port, { port = it.filter(Char::isDigit) }, number = true)
         Buttons {
-            Button(onClick = { actions.run("mpd", "Uloženo") { g.api.setConfig("media", mapOf("mpd.music_dir" to dir, "mpd.port" to (port.toIntOrNull() ?: 6600))) } }) { Text("Uložit") }
+            Button(onClick = { actions.run("mpd", "Uloženo – restartuj modul Média") { g.api.setConfig("media", mapOf("mpd.music_dir" to dir, "mpd.port" to (port.toIntOrNull() ?: 6600.also { port = "$it" }))) } }) { Text("Uložit") }
             if (running) OutlinedButton(onClick = { actions.run("libupd", "Knihovna se aktualizuje") { g.api.media("update_library", cls = IDEM) } }) { Text("Přeskenovat") }
         }
     }
@@ -587,7 +587,7 @@ private fun CastReceiverCard(cfg: JsonObject, actions: Actions) {
         Field("Název přijímače", name, { name = it })
         Buttons {
             FilledTonalButton(onClick = { actions.run("crx", "Přijímač spuštěn", onDone = { delay(800); st.reload() }) {
-                if (name.isNotBlank()) g.api.setConfig("media", mapOf("cast_receiver.name" to name, "cast_receiver.enabled" to true))
+                if (name.isNotBlank()) g.api.setConfig("media", mapOf("cast_receiver.name" to name.trim()))
                 g.api.media("cast_receiver_start", cls = IDEM) } }) { Text("Spustit") }
             OutlinedButton(onClick = { actions.run("crx", "Přijímač zastaven", onDone = { delay(500); st.reload() }) { g.api.media("cast_receiver_stop", cls = IDEM) } }) { Text("Zastavit") }
         }

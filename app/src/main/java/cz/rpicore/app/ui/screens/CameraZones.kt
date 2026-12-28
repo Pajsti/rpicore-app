@@ -114,8 +114,8 @@ private fun ZoneEditor(initial: List<Zone>, aspect: Float, saving: Boolean, onCl
             Column(Modifier.safeDrawingPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Oblasti detekce", style = MaterialTheme.typography.titleLarge)
                 SingleChoiceSegmentedButtonRow {
-                    SegmentedButton(!ignore, { ignore = false }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("Hlídat") }
-                    SegmentedButton(ignore, { ignore = true }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("Nehlídat") }
+                    SegmentedButton(!ignore, { ignore = false }, SegmentedButtonDefaults.itemShape(0, 2), icon = {}) { Text("Hlídat") }
+                    SegmentedButton(ignore, { ignore = true }, SegmentedButtonDefaults.itemShape(1, 2), icon = {}) { Text("Nehlídat") }
                 }
                 // na šířku se obraz musí vejít i s tlačítky
                 Box(Modifier.weight(1f, fill = false).aspectRatio(aspect).clip(MaterialTheme.shapes.small)) {

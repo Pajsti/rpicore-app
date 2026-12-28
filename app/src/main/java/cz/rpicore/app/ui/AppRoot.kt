@@ -4,11 +4,15 @@ import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
@@ -35,10 +39,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,7 +59,6 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.navigation.compose.rememberNavController
 import cz.rpicore.app.AppGraph
 import cz.rpicore.app.core.data.ConnState
 import cz.rpicore.app.core.net.EndpointId
@@ -59,15 +69,15 @@ import cz.rpicore.app.ui.theme.LocalSemantic
 private val bottom = listOf(Pages.overview, Pages.feeder, Pages.camera, Pages.media)
 
 @Composable
-fun AppRoot(g: AppGraph, pendingRoute: String?, onRouteConsumed: () -> Unit) {
+fun AppRoot(g: AppGraph, nav: NavHostController, pendingRoute: String?, onRouteConsumed: () -> Unit) {
     val settings by g.settings.flow.collectAsStateWithLifecycle()
     val snack = remember { SnackbarHostState() }
     CompositionLocalProvider(LocalGraph provides g, LocalSnackbar provides snack) {
         if (!settings.onboarded) {
-            OnboardingScreen()
+            LaunchedEffect(Unit) { runCatching { nav.popBackStack("overview", false) } }   // after signing in the app starts from the overview
+            Box(Modifier.fillMaxSize().aboveKeyboard()) { OnboardingScreen() }
             return@CompositionLocalProvider
         }
-        val nav = rememberNavController()
         LocalNavHolder.nav = { r -> nav.navigate(r) { launchSingleTop = true } }
         LaunchedEffect(pendingRoute) {
             pendingRoute?.let { r0 ->
@@ -80,13 +90,31 @@ fun AppRoot(g: AppGraph, pendingRoute: String?, onRouteConsumed: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Obsah končí nad klávesnicí, jinak by zakryla pole, do kterého se píše (okno se samo nezmenší). Spodní lišta zůstává
+ * schovaná za klávesnicí, proto se počítá jen to, co klávesnice zakryje z obsahu.
+ */
+@Composable
+private fun Modifier.aboveKeyboard(): Modifier {
+    val ime = WindowInsets.ime
+    val window = LocalView.current.rootView
+    var below by remember { mutableIntStateOf(0) }
+    return onGloballyPositioned { below = (window.height - it.boundsInWindow().bottom.toInt()).coerceAtLeast(0) }.layout { content, c ->
+        val covered = (ime.getBottom(this) - below).coerceIn(0, c.maxHeight)
+        val p = content.measure(c.copy(minHeight = (c.minHeight - covered).coerceAtLeast(0), maxHeight = c.maxHeight - covered))
+        layout(p.width, p.height + covered) { p.place(0, 0) }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun Shell(g: AppGraph, nav: NavHostController, snack: SnackbarHostState) {
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route ?: "overview"
     val status by g.server.status.collectAsStateWithLifecycle()
     val topLevel = route in bottom.map { it.route } || route == "more"
+    // Telefon na šířku s klávesnicí: na obsah by zbyly dva řádky, horní lišta počká.
+    val tight = WindowInsets.isImeVisible && LocalConfiguration.current.screenHeightDp < 480
 
     NavigationSuiteScaffold(navigationSuiteItems = {
         (bottom + PageInfo("more", "Více", Icons.Default.GridView)).filter { Pages.visible(it, status) }.forEach { p ->
@@ -104,9 +132,9 @@ private fun Shell(g: AppGraph, nav: NavHostController, snack: SnackbarHostState)
         // Nová obrazovka začíná nahoře → horní lištu vždy znovu ukázat (jinak zůstane sbalená z minulé).
         androidx.compose.runtime.LaunchedEffect(route) { scroll.state.heightOffset = 0f; scroll.state.contentOffset = 0f }
         Scaffold(
-            modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+            modifier = Modifier.aboveKeyboard().nestedScroll(scroll.nestedScrollConnection),
             topBar = {
-                TopAppBar(
+                if (!tight) TopAppBar(
                     title = { Text(titleFor(route, entry?.arguments?.getString("name")), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     navigationIcon = { if (!topLevel) IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Zpět") } },
                     actions = {
@@ -194,7 +222,7 @@ fun EndpointChip(g: AppGraph, compact: Boolean = false, onClick: () -> Unit) {
         else -> active.label + (ep.health(active).latencyMs?.let { " · ${it} ms" } ?: "")
     }
     if (compact && !offline) {
-        IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = cz.rpicore.app.ui.i18n.tr("Připojení") + ": " + label }) {
+        IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = cz.rpicore.app.ui.i18n.tr("Připojení: $label") }) {
             Dot(if (active == EndpointId.LOCAL) sem.ok else sem.info, 10)
         }
         return
@@ -217,7 +245,9 @@ fun ConnectionBanner() {
     if (c is ConnState.Offline) {
         val nav = LocalNav.current
         cz.rpicore.app.ui.components.Note(
-            if (c.auth) "Přihlášení: ${c.message}" else "Server neodpovídá – ${c.message}. Zkouším znovu…",
+            when { c.auth -> "Přihlášení: ${c.message}"
+                c.message == "Server neodpovídá" -> "Server neodpovídá. Zkouším znovu…"
+                else -> "Server neodpovídá – ${c.message}. Zkouším znovu…" },
             cz.rpicore.app.ui.components.NoteKind.ERR,
             action = { androidx.compose.material3.TextButton(onClick = { if (c.auth) nav("settings/servers") else { g.endpoints.recheckNow(); g.server.refreshSoon() } }) {
                 Text(if (c.auth) "Přihlásit" else "Znovu") } },

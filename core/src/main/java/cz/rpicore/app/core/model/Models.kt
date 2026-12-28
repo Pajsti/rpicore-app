@@ -1,5 +1,6 @@
 package cz.rpicore.app.core.model
 
+import cz.rpicore.app.core.i18n.I18n
 import cz.rpicore.app.core.json.arr
 import cz.rpicore.app.core.json.bool
 import cz.rpicore.app.core.json.double
@@ -27,10 +28,25 @@ object Perm {
     const val FEEDER = "feeder"
     val ALL = listOf(VIEW_STREAM, CONSOLE, MODULES, CONFIG, FILES, RECORDING, SNAPSHOT, MOTION, CAST, FEEDER)
     val LABELS = mapOf(
-        VIEW_STREAM to "Živý obraz", CONSOLE to "Konzole a logy", MODULES to "Ovládání modulů", CONFIG to "Konfigurace",
-        FILES to "Soubory", RECORDING to "Nahrávání", SNAPSHOT to "Snímky", MOTION to "Pohyb / režim kamery",
+        VIEW_STREAM to "Stream kamery", CONSOLE to "Konzole / logy", MODULES to "Správa modulů", CONFIG to "Konfigurace",
+        FILES to "Soubory", RECORDING to "Nahrávání", SNAPSHOT to "Snímky", MOTION to "Režim kamery / pohyb",
         CAST to "Google Cast", FEEDER to "Krmítko",
     )
+}
+
+/** Names of the server's modules, the same as in the panel. */
+object Modules {
+    private val TITLES = mapOf(
+        "fishfeeder" to "Krmítko", "camera" to "Kamera", "media" to "Média", "smarthome" to "Chytrá domácnost",
+        "automation" to "Automatizace", "googlecast" to "Google Cast", "network" to "Síť", "storage" to "Úložiště",
+        "tunnel" to "Tunel", "utility" to "Monitor", "dev" to "Vývoj", "webui" to "Web UI",
+    )
+    fun title(id: String) = TITLES[id] ?: id
+
+    /** By the name that is shown, in the order of this language ("Média" before "Monitor"). */
+    val byTitle: Comparator<String> = Comparator { a, b ->
+        java.text.Collator.getInstance(I18n.locale).compare(I18n.tr(title(a)), I18n.tr(title(b)))
+    }
 }
 
 enum class ModStatus(val label: String) {
@@ -59,7 +75,11 @@ data class Stats(
 
 data class Advice(val status: String, val issues: List<String>, val candidates: List<Pair<String, Double?>>, val autoStop: Boolean) {
     val stressed get() = status == "stressed" || issues.isNotEmpty()
+    /** What is wrong, in words. */
+    val reasons get() = issues.map { ISSUES[it] ?: it }
     companion object {
+        /** The server has fixed English names for them. */
+        val ISSUES = mapOf("overheating" to "přehřívání", "high CPU" to "vysoké vytížení CPU", "high RAM" to "málo paměti RAM")
         fun parse(j: JsonElement?) = Advice(
             j["status"].str ?: "ok", j["issues"].strings(),
             j["candidates"].objects().map { it["module"].str.orEmpty() to it["cost"].double }, j["auto_stop"].bool == true,
@@ -184,6 +204,22 @@ data class Climate(
     }
 }
 
+/** What the camera does right now (`status.camera`). null = it doesn't run, no right to see it, or an older server. */
+data class CameraLive(val mode: String, val recording: Boolean, val frameAgeS: Double?, val reason: String? = null) {
+    val home get() = mode == "home"
+    /** Why there is no picture to show, null = there is one. */
+    val problem get() = when {
+        home -> "Režim Doma – kamera je neaktivní."
+        reason != null -> reason
+        frameAgeS == null -> "Čekám na obraz…"
+        frameAgeS > 10 -> "Kamera teď neposílá obraz"
+        else -> null
+    }
+    companion object {
+        fun parse(j: JsonElement?): CameraLive? = j.obj?.let { CameraLive(it["mode"].str ?: "away", it["is_recording"].bool == true, it["frame_age_s"].double, it["problem"].str) }
+    }
+}
+
 data class Status(
     val modules: Map<String, ModuleInfo>,
     val available: List<String>,
@@ -198,7 +234,10 @@ data class Status(
     val clientIp: String,
     val fetchedAtMs: Long,
     val raw: JsonObject,
+    val camera: CameraLive? = null,
 ) {
+    /** Where the server put a `config.yaml` that it couldn't read; it runs with the last good one. */
+    val configBroken get() = raw["config_broken"].str?.takeIf { it.isNotBlank() }
     fun can(perm: String?) = perm == null || perm in perms
     fun module(name: String): ModuleInfo = modules[name] ?: ModuleInfo(name, ModStatus.NOT_LOADED, "", "", autostart[name] ?: false, false)
     fun running(name: String) = modules[name]?.status == ModStatus.RUNNING
@@ -226,6 +265,7 @@ data class Status(
                 clientIp = o["client_ip"].str.orEmpty(),
                 fetchedAtMs = now,
                 raw = o,
+                camera = CameraLive.parse(o["camera"]),
             )
         }
     }

@@ -68,23 +68,23 @@
         </service>
 
         <!-- Widgety na plochu (Jetpack Glance). -->
-        <receiver android:name=".widget.ClimateWidgetReceiver" android:exported="true" android:label="RPIcore – klima">
+        <receiver android:name=".widget.ClimateWidgetReceiver" android:exported="true" android:label="@string/widget_climate">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_climate" />
         </receiver>
-        <receiver android:name=".widget.MediaWidgetReceiver" android:exported="true" android:label="RPIcore – média">
+        <receiver android:name=".widget.MediaWidgetReceiver" android:exported="true" android:label="@string/widget_media">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_media" />
         </receiver>
-        <receiver android:name=".widget.FeederWidgetReceiver" android:exported="true" android:label="RPIcore – krmítko">
+        <receiver android:name=".widget.FeederWidgetReceiver" android:exported="true" android:label="@string/widget_feeder">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_feeder" />
         </receiver>
-        <receiver android:name=".widget.WledWidgetReceiver" android:exported="true" android:label="RPIcore – LED pásek">
+        <receiver android:name=".widget.WledWidgetReceiver" android:exported="true" android:label="@string/widget_wled">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_wled" />
         </receiver>
-        <receiver android:name=".widget.OverviewWidgetReceiver" android:exported="true" android:label="RPIcore – přehled">
+        <receiver android:name=".widget.OverviewWidgetReceiver" android:exported="true" android:label="@string/widget_overview">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_overview" />
         </receiver>

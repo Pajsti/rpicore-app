@@ -56,6 +56,8 @@ class NotificationPolicy(private val clock: () -> Long = System::currentTimeMill
     private val lastShownByGroup = HashMap<String, Long>()
     private val mergeCount = HashMap<String, Int>()
     private val mutedUntil = HashMap<String, Long>()
+    /** Co přišlo naposledy a odkud (true = push ze serveru, false = porovnání stavů). */
+    private val lastSource = HashMap<String, Pair<Boolean, Long>>()
 
     fun muteCategory(cat: Category, untilMs: Long) { mutedUntil[cat.id] = untilMs }
 
@@ -66,6 +68,10 @@ class NotificationPolicy(private val clock: () -> Long = System::currentTimeMill
         val now = clock()
         if (seen.containsKey(e.key)) return Decision.Suppress("duplicita", keepInHistory = false)
         seen[e.key] = now
+        // Když se spojení zrovna přeruší, tutéž změnu ohlásí push i porovnání stavů.
+        val push = e.key.startsWith("sse:"); val what = "${e.type} ${e.title}"
+        lastSource[what]?.let { (p, at) -> if (p != push && now - at < FLAP_MS) return Decision.Suppress("duplicita", keepInHistory = false) }
+        lastSource[what] = push to now
         if (now - e.tsMs > MAX_AGE_MS) return Decision.Suppress("stará událost")
         if (!s.notificationsEnabled) return Decision.Suppress("oznámení vypnuta")
         if (!isEnabled(e.category, s)) return Decision.Suppress("kategorie vypnuta")

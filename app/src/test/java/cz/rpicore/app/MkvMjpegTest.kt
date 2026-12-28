@@ -111,7 +111,11 @@ class MkvMjpegTest {
         ), z)
         assertEquals(2, items.size)
         val clip = items.first { it.kind == CamItem.Kind.CLIP }
-        assertEquals(23_000L, clip.durationMs)
+        assertEquals("the picture starts 15 s before the motion", 38_000L, clip.durationMs)
+        assertEquals(start, clip.atMs)
+        assertEquals(0L, clip.distance(start)); assertEquals(2_000L, clip.distance(start - 17_000))
+        val short = CamFiles.parse(listOf(mapOf("name" to "clip_20261129_170520_pre8.mkv", "mtime" to (start + 15_000) / 1000.0)), z).single()
+        assertEquals(23_000L, short.durationMs); assertEquals(start, short.atMs)
         assertEquals("2026-11-29", clip.day(z).toString())
         assertNotNull(CamFiles.snapshotFor(clip, items.filter { !it.isVideo }))
         assertNull(CamFiles.parseTime("foo.mkv"))
