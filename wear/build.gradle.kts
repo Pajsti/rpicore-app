@@ -14,8 +14,8 @@ android {
         applicationId = "cz.rpicore.app"
         minSdk = 33
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = rootProject.extra["versionCode"] as Int
+        versionName = rootProject.extra["versionName"] as String
     }
     buildTypes {
         release {

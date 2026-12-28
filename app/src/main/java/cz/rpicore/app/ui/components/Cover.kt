@@ -20,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -40,58 +41,63 @@ import java.io.ByteArrayOutputStream
  * nejvýš 3 načítání naráz.
  */
 object Covers {
-    private val NONE = Any()
-    private val cache = object : LruCache<String, Any>(200) {}
+    /** Obrázek zmenšený pro velikost [px]; [FULL] = větší už na serveru není. Bez [img] = písnička obal nemá. */
+    private class Entry(val img: ImageBitmap?, val px: Int) {
+        val kb = 1 + (img?.asAndroidBitmap()?.allocationByteCount ?: 0) / 1024
+    }
+    private const val FULL = Int.MAX_VALUE
+    private val cache = object : LruCache<String, Entry>(24 * 1024) {
+        override fun sizeOf(key: String, value: Entry) = value.kb
+    }
     private val gate = Semaphore(3)
     /** Zvýší se po nahrání/odebrání obalu – překreslí obrázky i obal v oznámení. */
     val version = MutableStateFlow(0)
 
-    fun cached(file: String): ImageBitmap? = cache.get(file) as? ImageBitmap
+    /** Obal, který už je stažený – třeba i menší, než je potřeba (ostřejší pak dodá [load]). */
+    fun cached(file: String): ImageBitmap? = cache.get(file)?.img
 
-    suspend fun load(client: RpiClient, file: String, maxPx: Int): ImageBitmap? {
-        cache.get(file)?.let { return it as? ImageBitmap }
-        val img = gate.withPermit {
-            cache.get(file)?.let { return@withPermit it as? ImageBitmap }
-            runCatching {
-                val bytes = client.bytes("/api/media/cover?file=" + Uri.encode(file))
-                withContext(Dispatchers.Default) { decode(bytes, maxPx)?.asImageBitmap() }
-            }.getOrElse { e -> if (e is cz.rpicore.app.core.net.RpiError.NotFound) null else return@withPermit RETRY }
+    suspend fun load(client: RpiClient, file: String, maxPx: Int): ImageBitmap? =
+        get(file, maxPx) { client.bytes("/api/media/cover?file=" + Uri.encode(file)) }
+
+    private suspend fun get(key: String, maxPx: Int, fetch: suspend () -> ByteArray): ImageBitmap? {
+        fun ready() = cache.get(key)?.takeIf { it.px >= maxPx }
+        ready()?.let { return it.img }
+        return gate.withPermit {
+            ready()?.let { return@withPermit it.img }
+            val e = try {
+                val bytes = fetch()
+                withContext(Dispatchers.Default) { decode(bytes, maxPx) }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e
+            } catch (e: cz.rpicore.app.core.net.RpiError.NotFound) { Entry(null, FULL)
+            } catch (e: Exception) { return@withPermit null }      // síťová chyba: nepamatovat, zkusí se příště
+            // Stejný obal se mohl mezitím stáhnout ve větší velikosti.
+            if ((cache.get(key)?.px ?: 0) < e.px) cache.put(key, e)
+            e.img
         }
-        if (img === RETRY) return null          // síťová chyba: nepamatovat, zkusí se příště
-        cache.put(file, img ?: NONE)
-        return img as? ImageBitmap
     }
 
     /** Obal ze Spotify Connect: URL z CDN Spotify (jen https://i.scdn.co). */
     suspend fun loadUrl(url: String, maxPx: Int): ImageBitmap? {
         if (!url.startsWith("https://i.scdn.co/")) return null
-        cache.get(url)?.let { return it as? ImageBitmap }
-        val img = gate.withPermit {
-            runCatching {
-                val bytes = withContext(Dispatchers.IO) {
-                    (java.net.URL(url).openConnection() as java.net.HttpURLConnection).run {
-                        connectTimeout = 8000; readTimeout = 8000
-                        try { inputStream.use { it.readBytes() } } finally { disconnect() }
-                    }
+        return get(url, maxPx) {
+            withContext(Dispatchers.IO) {
+                (java.net.URL(url).openConnection() as java.net.HttpURLConnection).run {
+                    connectTimeout = 8000; readTimeout = 8000
+                    try { inputStream.use { it.readBytes() } } finally { disconnect() }
                 }
-                withContext(Dispatchers.Default) { decode(bytes, maxPx)?.asImageBitmap() }
-            }.getOrElse { return@withPermit RETRY }
+            }
         }
-        if (img === RETRY) return null
-        cache.put(url, img ?: NONE)
-        return img as? ImageBitmap
     }
 
     fun invalidate(file: String) { cache.remove(file); version.value++ }
 
-    private val RETRY = Any()
-
-    private fun decode(data: ByteArray, maxPx: Int): Bitmap? {
+    private fun decode(data: ByteArray, maxPx: Int): Entry {
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(data, 0, data.size, o)
         var sample = 1
         while (o.outWidth / (sample * 2) >= maxPx && o.outHeight / (sample * 2) >= maxPx) sample *= 2
-        return BitmapFactory.decodeByteArray(data, 0, data.size, BitmapFactory.Options().apply { inSampleSize = sample })
+        val bmp = BitmapFactory.decodeByteArray(data, 0, data.size, BitmapFactory.Options().apply { inSampleSize = sample })
+        return Entry(bmp?.asImageBitmap(), if (sample == 1) FULL else maxPx)
     }
 
     /** Vybraný obrázek → čtverec max. 512 px, JPEG, base64 pro `media.set_cover`. */
@@ -117,8 +123,8 @@ fun CoverArt(file: String?, size: Dp, modifier: Modifier = Modifier, fallback: I
     val px = with(androidx.compose.ui.platform.LocalDensity.current) { size.roundToPx() }
     val key = url ?: file
     var img by remember(key, ver) { mutableStateOf(key?.let { Covers.cached(it) }) }
-    LaunchedEffect(key, ver) {
-        if (img == null) img = when { url != null -> Covers.loadUrl(url, px); file != null -> Covers.load(g.client, file, px); else -> null }
+    LaunchedEffect(key, ver, px) {
+        when { url != null -> Covers.loadUrl(url, px); file != null -> Covers.load(g.client, file, px); else -> null }?.let { img = it }
     }
     Box(modifier.size(size).background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
         val i = img

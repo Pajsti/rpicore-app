@@ -1,6 +1,8 @@
 package cz.rpicore.wear.tile
 
 import androidx.wear.protolayout.LayoutElementBuilders.LayoutElement
+import cz.rpicore.app.core.i18n.I18n.raw
+import cz.rpicore.app.core.model.MediaState
 import cz.rpicore.wear.Glance
 import cz.rpicore.wear.WatchApp
 import cz.rpicore.wear.ui.fmt0
@@ -16,11 +18,11 @@ class RpicoreTileService : RpiTile() {
         val c = s.climate?.takeIf { it.hasData }
         return column(
             text("RPIcore", 14f, ACCENT, bold = true), spacer(),
-            if (c != null) text("${fmt1(c.temperature)} °C", 32f, bold = true) else text(s.host.hostname, 20f, bold = true),
+            if (c != null) text("${fmt1(c.temperature)} °C", 32f, bold = true) else text(raw(s.host.hostname), 20f, bold = true),
             c?.let { text(listOfNotNull(it.humidity?.let { h -> "${fmt0(h)} %" }, it.pressureSea?.let { p -> "${fmt0(p)} hPa" }).joinToString(" · "), 14f, MUTED) },
             spacer(8f),
             s.feeder?.let { f -> text(if (f.feeding) "Krmí se…" else "Krmení " + (f.nextFeed?.let { fmtWhen(it) } ?: "ručně"), 14f) },
-            s.media?.takeIf { it.active }?.let { m -> text((if (m.playing) "▶ " else "❚❚ ") + m.title.ifBlank { m.artist }.take(26), 13f, MUTED) },
+            s.media?.takeIf { it.active }?.let { m -> text((if (m.playing) "▶ " else "❚❚ ") + raw(m.title.ifBlank { m.artist }.take(26)), 13f, MUTED) },
             click = open(null),
         )
     }
@@ -30,15 +32,22 @@ class RpicoreTileService : RpiTile() {
 class MediaTileService : RpiTile() {
     override val freshnessMs = 5 * 60_000L
 
+    /** Co hraje. Po delší době se ptá serveru: podle toho se ovládá MPD, nebo Spotify, a pauza, nebo přehrávání. */
+    private suspend fun playing(maxAgeMs: Long): MediaState? {
+        val g = WatchApp.graph
+        val known = g.server.status.value?.takeIf { System.currentTimeMillis() - it.fetchedAtMs < maxAgeMs }
+        return (known ?: Glance.status(g) ?: throw IllegalStateException("Server nedostupný")).media
+    }
+
     override suspend fun act(id: String) {
         val g = WatchApp.graph
-        val m = g.server.status.value?.media
+        val m = playing(if (id.startsWith("vol")) 0 else 15_000)
         when (id) {
             "pp" -> g.api.playPauseFor(m)
             "prev" -> g.api.prevFor(m)
             "next" -> g.api.nextFor(m)
             "vol+", "vol-" -> {
-                val v = (Glance.status(g)?.media?.volume ?: return).takeIf { it >= 0 } ?: return
+                val v = m?.volume?.takeIf { it >= 0 } ?: return
                 g.api.setVolume(v + if (id == "vol+") 5 else -5)
             }
         }
@@ -48,8 +57,8 @@ class MediaTileService : RpiTile() {
     override suspend fun content(note: String?): LayoutElement {
         val m = Glance.status(WatchApp.graph)?.media
         return column(
-            text(m?.title?.ifBlank { null } ?: if (m?.active == true) "Bez názvu" else "Nic nehraje", 16f, bold = true),
-            text(listOfNotNull(m?.artist?.ifBlank { null }, if (m?.radio == true) "rádio" else null).joinToString(" · ").ifBlank { " " }, 13f, MUTED),
+            text(m?.title?.ifBlank { null }?.let { raw(it) } ?: if (m?.active == true) "Bez názvu" else "Nic nehraje", 16f, bold = true),
+            text(listOfNotNull(m?.artist?.ifBlank { null }?.let { raw(it) }, if (m?.radio == true) "rádio" else null).joinToString(" · ").ifBlank { " " }, 13f, MUTED),
             spacer(8f),
             row(button(load("prev"), "prev", 40f, desc = "Předchozí"),
                 button(load("pp"), if (m?.playing == true) "pause" else "play", 54f, bg = ACCENT_BG, desc = "Přehrát / pauza"),
@@ -95,7 +104,7 @@ class FeederTileService : RpiTile() {
                 f.feeding -> text("Krmí se… ${f.progress.first}/${f.progress.second}", 16f, bold = true)
                 else -> text(f.nextFeed?.let { fmtWhen(it) } ?: "jen ručně", 18f, bold = true)
             },
-            f?.lastFeed?.let { text("naposledy " + fmtWhen(it.ts), 12f, MUTED) },
+            f?.lastFeed?.let { text("naposledy " + fmtWhen(it.ts) + if (it.result != "ok") " ✗" else "", 12f, MUTED) },
             spacer(8f),
             chip("Nakrmit…", open("feeder")),
         )

@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHost
 import cz.rpicore.app.ui.i18n.Text
+import cz.rpicore.app.ui.rememberAppScope
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -39,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cz.rpicore.app.core.i18n.I18n.raw
 import cz.rpicore.app.core.data.EndpointMode
 import cz.rpicore.app.core.net.AuthState
 import cz.rpicore.app.core.net.CleartextPolicy
@@ -92,7 +94,7 @@ fun ServersScreen() {
             val cfg = ep.configs[id]
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(id.label, Modifier.width(90.dp), fontWeight = if (ep.active == id) FontWeight.Bold else null)
-                Text(cfg?.base?.toString() ?: "nenastaveno", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                Text(cfg?.base?.toString()?.let { raw(it) } ?: "nenastaveno", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                 when {
                     cfg?.usable != true -> Badge("vypnuto", sem.muted)
                     h.reachable -> Badge((if (ep.active == id) "aktivní · " else "") + (h.latencyMs?.let { "$it ms" } ?: "OK"), sem.ok)
@@ -109,7 +111,7 @@ fun ServersScreen() {
         Text("Automaticky: doma lokální adresa, mimo Wi-Fi Tailscale; po návratu domů zpět na lokální (≥ 10 s stability).",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         status?.let { s ->
-            KeyValue("Server", s.host.hostname)
+            KeyValue("Server", raw(s.host.hostname))
             KeyValue("Tvoje IP", s.clientIp, mono = true)
             KeyValue("Oprávnění", if (s.isAdmin) "admin (vše)" else s.perms.joinToString().ifBlank { "žádná – viz Přístup (S-6)" })
         }
@@ -127,7 +129,7 @@ fun ServersScreen() {
 private fun ServicesCard() {
     val g = LocalGraph.current
     val snack = LocalSnackbar.current
-    val scope = rememberCoroutineScope()
+    val scope = rememberAppScope()
     val st = g.settings.current
     var wled by rememberSaveable { mutableStateOf(st.wledUrl) }
     var phL by rememberSaveable { mutableStateOf(st.piholeLocalUrl) }
@@ -152,7 +154,7 @@ private fun ServicesCard() {
 private fun ServerForm(onboarding: Boolean) {
     val g = LocalGraph.current
     val snack = LocalSnackbar.current
-    val scope = rememberCoroutineScope()
+    val scope = rememberAppScope()
     val st = g.settings.current
     var local by rememberSaveable { mutableStateOf(st.localUrl) }
     var ts by rememberSaveable { mutableStateOf(st.tailscaleUrl) }
@@ -211,7 +213,7 @@ private fun ServerForm(onboarding: Boolean) {
                     }
                     g.settings.update { it.copy(onboarded = true, serverFingerprint = s.host.hostname) }
                     pw = ""
-                    snack.showSnackbar("Připojeno k ${s.host.hostname}")
+                    snack.showSnackbar("Připojeno k ${raw(s.host.hostname)}")
                 } catch (e: Exception) {
                     snack.showSnackbar(when (e) {
                         is RpiError.Unauthorized -> "Server vyžaduje heslo"

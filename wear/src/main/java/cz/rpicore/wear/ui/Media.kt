@@ -54,6 +54,7 @@ import androidx.wear.compose.material3.IconButton
 import androidx.wear.compose.material3.LevelIndicator
 import androidx.wear.compose.material3.MaterialTheme
 import cz.rpicore.wear.ui.i18n.Text
+import cz.rpicore.app.core.i18n.I18n.raw
 import cz.rpicore.app.core.json.arr
 import cz.rpicore.app.core.json.double
 import cz.rpicore.app.core.json.obj
@@ -79,11 +80,13 @@ private object CoverCache {
     suspend fun load(g: WatchGraph, file: String?, url: String?): ImageBitmap? {
         val key = url ?: file ?: return null
         synchronized(map) { if (map.containsKey(key)) return map[key] }
-        val bytes = runCatching {
+        val bytes = try {
             if (url != null && url.startsWith("http")) withContext(Dispatchers.IO) {
-                g.http.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { it.body.bytes() }
+                g.http.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { if (it.isSuccessful) it.body.bytes() else null }
             } else g.client.bytes("/api/media/cover?file=" + java.net.URLEncoder.encode(file, "UTF-8"))
-        }.getOrNull()
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e
+        } catch (e: cz.rpicore.app.core.net.RpiError.NotFound) { null            // skladba obal nemá
+        } catch (e: Exception) { return null }                                   // výpadek si nepamatovat, zkusí se příště
         val bmp = bytes?.let { b -> withContext(Dispatchers.Default) {
             val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(b, 0, b.size, o)
@@ -147,9 +150,9 @@ fun MediaScreen(go: (String) -> Unit) {
                 m == null || m.offline -> Text(if (s?.running("media") == true) "Přehrávač nedostupný" else "Modul média neběží",
                     textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 30.dp))
                 else -> {
-                    Text(m.title.ifBlank { if (m.active) "Bez názvu" else "Nic nehraje" }, style = MaterialTheme.typography.titleMedium,
+                    Text(raw(m.title).ifBlank { if (m.active) "Bez názvu" else "Nic nehraje" }, style = MaterialTheme.typography.titleMedium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 34.dp))
-                    Text(listOfNotNull(m.artist.ifBlank { null }, if (m.radio) "rádio" else null, if (m.isSpotify) "Spotify" else null, if (m.isBluetooth) "Bluetooth" else null).joinToString(" · "),
+                    Text(listOfNotNull(raw(m.artist).ifBlank { null }, if (m.radio) "rádio" else null, if (m.isSpotify) "Spotify" else null, if (m.isBluetooth) "Bluetooth" else null).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 40.dp))
                 }
@@ -192,7 +195,7 @@ fun LibraryScreen() {
     var path by rememberSaveable { mutableStateOf("") }
     val lib = rememberLoad(path) { g.api.media("browse", path, timeoutMs = 20_000).objects().filter { it["directory"] != null || it["file"] != null } }
     ListScreen {
-        item { Header(if (path.isEmpty()) "Knihovna" else path.substringAfterLast('/')) }
+        item { Header(if (path.isEmpty()) "Knihovna" else raw(path.substringAfterLast('/'))) }
         if (path.isNotEmpty()) item { NavButton("Zpět", Icons.Default.ArrowUpward) { path = path.substringBeforeLast('/', "") } }
         if (path.isNotEmpty()) item {
             ActionButton("Přehrát složku", Icons.Default.PlayArrow, primary = true) { actions.run("dir", "Přehrávám") { g.api.media("play_file", path, cls = RequestClass.UNSAFE) } }
@@ -205,10 +208,10 @@ fun LibraryScreen() {
         lib.data.orEmpty().take(300).forEach { i ->
             val dir = i["directory"].str
             item {
-                if (dir != null) NavButton(itemName(i), Icons.Default.Folder) { path = dir }
+                if (dir != null) NavButton(raw(itemName(i)), Icons.Default.Folder) { path = dir }
                 else {
                     val f = i["file"].str.orEmpty()
-                    ActionButton(itemName(i), Icons.Default.MusicNote, secondary = (i["duration"].double ?: i["time"].double)?.takeIf { it > 0 }?.let { mmss(it) }) {
+                    ActionButton(raw(itemName(i)), Icons.Default.MusicNote, secondary = (i["duration"].double ?: i["time"].double)?.takeIf { it > 0 }?.let { mmss(it) }) {
                         actions.run("lib", "Přehrávám") { g.api.media("play_track", f, cls = RequestClass.UNSAFE) }
                     }
                 }
@@ -232,7 +235,7 @@ fun RadioScreen() {
         }
         st.forEach { r ->
             val name = r["name"].str.orEmpty()
-            item { ActionButton(name, Icons.Default.Radio) { actions.run("radio", "Hraje: $name") { g.api.media("play_radio", name, cls = RequestClass.UNSAFE) } } }
+            item { ActionButton(raw(name), Icons.Default.Radio) { actions.run("radio", "Hraje: ${raw(name)}") { g.api.media("play_radio", name, cls = RequestClass.UNSAFE) } } }
         }
     }
 }

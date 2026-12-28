@@ -67,7 +67,7 @@ data class Advice(val status: String, val issues: List<String>, val candidates: 
     }
 }
 
-data class HostInfo(val hostname: String, val time: String, val uptimeS: Long, val ip: String)
+data class HostInfo(val hostname: String, val time: String, val uptimeS: Long, val ip: String, val zone: java.time.ZoneId? = null)
 
 data class FeedRecord(val ts: String, val source: String, val result: String, val cycles: Int?) {
     companion object {
@@ -217,7 +217,7 @@ data class Status(
                 available = o["available"].strings(),
                 stats = Stats.parse(o["stats"]),
                 advice = Advice.parse(o["advice"]),
-                host = HostInfo(h["hostname"].str.orEmpty(), h["time"].str.orEmpty(), h["uptime_s"].long ?: 0, h["ip"].str.orEmpty()),
+                host = HostInfo(h["hostname"].str.orEmpty(), h["time"].str.orEmpty(), h["uptime_s"].long ?: 0, h["ip"].str.orEmpty(), PiTime.parse(h.obj, now)),
                 feeder = FeederState.parse(o["feeder"]),
                 media = MediaState.parse(o["media"], now),
                 climate = Climate.parse(o["climate"]),

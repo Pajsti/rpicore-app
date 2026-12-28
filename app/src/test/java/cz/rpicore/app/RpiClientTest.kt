@@ -54,6 +54,7 @@ class RpiClientTest {
                     "/api/cut" -> { calls++ // první odpověď se přeruší v půlce
                         MockResponse().setBody("""{"ok":true,"text":"${"x".repeat(50_000)}"}""")
                             .setSocketPolicy(if (calls == 1) SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY else SocketPolicy.KEEP_OPEN) }
+                    "/stream" -> MockResponse().setBody("data: 1\n\ndata: 2\n\n").throttleBody(9, 3, TimeUnit.SECONDS)
                     "/api/locked" -> MockResponse().setResponseCode(429)
                     else -> MockResponse().setResponseCode(404)
                 }
@@ -70,6 +71,17 @@ class RpiClientTest {
     }
 
     @After fun tearDown() { scope.cancel(); server.shutdown() }
+
+    @Test fun cancelledStreamIsClosedAtOnce() = runBlocking {
+        val first = CompletableDeferred<Unit>()
+        val job = launch(Dispatchers.Default) {
+            client.stream("/stream") { r -> val s = r.body.source(); while (true) { s.readUtf8Line() ?: break; first.complete(Unit) } }
+        }
+        withTimeout(5_000) { first.await() }
+        val t = System.nanoTime()
+        job.cancelAndJoin() // další řádek přijde až za 3 s
+        assertTrue((System.nanoTime() - t) / 1_000_000 < 1_500)
+    }
 
     @Test fun silentReloginOn401() = runBlocking {
         val s = client.get("/api/status")

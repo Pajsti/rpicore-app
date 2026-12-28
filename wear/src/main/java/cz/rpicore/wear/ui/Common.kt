@@ -94,7 +94,33 @@ fun <T> rememberLoad(vararg keys: Any?, block: suspend () -> T): Load<T> {
 /** Provádění akcí s potvrzením výsledku (zelená fajfka / červený křížek přes celé hodinky). */
 @Stable
 class Actions(private val scope: kotlinx.coroutines.CoroutineScope, private val result: MutableState<Pair<Boolean, String>?>, private val busy: MutableState<Set<String>>) {
+    /** Nejnovější hodnoty pro [latest], které přišly, než se odeslala předchozí. */
+    private val waiting = HashMap<String, Any?>()
     fun isBusy(key: String) = key in busy.value
+
+    /**
+     * Jako [run] pro hodnotu (jas, barva), která se mění rychleji, než se stačí odesílat: co přijde mezitím, se
+     * neztratí, pošle se pak ta nejnovější. [onDone] a [onFail] patří k poslední.
+     */
+    fun <T> latest(key: String, value: T, onDone: () -> Unit = {}, onFail: () -> Unit = {}, block: suspend (T) -> Unit) {
+        if (isBusy(key)) { waiting[key] = value; return }
+        busy.value += key
+        scope.launch {
+            var v = value
+            try {
+                while (true) {
+                    val err = try { block(v); null } catch (e: CancellationException) { throw e } catch (e: Exception) { e }
+                    if (key !in waiting) {
+                        if (err == null) onDone() else { onFail(); result.value = false to err.userMessage() }
+                        break
+                    }
+                    @Suppress("UNCHECKED_CAST")
+                    v = waiting.remove(key) as T
+                }
+            } finally { waiting.remove(key); busy.value -= key }
+        }
+    }
+
     fun run(key: String, ok: String? = null, onDone: suspend () -> Unit = {}, block: suspend () -> Unit) {
         if (isBusy(key)) return
         busy.value += key
@@ -188,7 +214,7 @@ fun Spinner() = Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Al
 @Composable
 fun Centered(content: @Composable BoxScope.() -> Unit) = Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center, content = content)
 
-fun fmt1(v: Double?) = v?.let { String.format(java.util.Locale.ROOT, "%.1f", it).replace('.', ',') } ?: "–"
+fun fmt1(v: Double?) = v?.let { String.format(cz.rpicore.app.core.i18n.I18n.locale, "%.1f", it) } ?: "–"
 fun fmt0(v: Double?) = v?.let { Math.round(it).toString() } ?: "–"
 
 fun uptime(s: Long): String {
@@ -205,7 +231,7 @@ private val DHM = java.time.format.DateTimeFormatter.ofPattern("d. M. H:mm")
 fun fmtWhen(iso: String?): String {
     if (iso.isNullOrBlank()) return "–"
     val t = runCatching { java.time.LocalDateTime.parse(iso.take(19).replace(' ', 'T')) }.getOrNull() ?: return iso
-    val today = java.time.LocalDate.now()
+    val today = cz.rpicore.app.core.model.PiTime.today()
     return when (t.toLocalDate()) {
         today -> "dnes " + t.format(HM)
         today.plusDays(1) -> "zítra " + t.format(HM)

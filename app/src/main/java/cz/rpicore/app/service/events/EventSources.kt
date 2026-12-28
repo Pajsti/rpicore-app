@@ -7,12 +7,15 @@ import cz.rpicore.app.core.json.obj
 import cz.rpicore.app.core.json.str
 import cz.rpicore.app.core.model.ModStatus
 import cz.rpicore.app.core.model.Status
+import cz.rpicore.app.core.i18n.I18n.raw
 import cz.rpicore.app.core.model.CamFiles
+import cz.rpicore.app.core.model.PiTime
 import cz.rpicore.app.core.net.RpiClient
 import cz.rpicore.app.core.net.RpiError
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
+
+private val HM = java.time.format.DateTimeFormatter.ofPattern("H:mm")
+private fun hhmm(ms: Long): String = java.time.Instant.ofEpochMilli(ms).atZone(PiTime.zone).format(HM)
 
 /**
  * Fallback F-1 (NOTIFICATIONS §9): odvození událostí z rozdílu dvou `/api/status`.
@@ -33,11 +36,11 @@ object StatusDiff {
             if (old == m.status) continue
             if (m.status == ModStatus.ERROR) out += RpiEvent(
                 key = "mod:$host:$name:error:${now / 30_000}", type = "module.status_changed", category = Category.MODULE_ERROR,
-                important = true, title = "Modul $name skončil chybou", text = "Stav: ${old.label} → ${m.status.label}",
+                important = true, title = "Modul ${raw(name)} skončil chybou", text = "Stav: ${old.label} → ${m.status.label}",
                 module = name, tsMs = now, mergeGroup = "mod:$name",
             ) else out += RpiEvent(
                 key = "mod:$host:$name:${m.status}:${now / 30_000}", type = "module.status_changed", category = Category.MODULE_STATE,
-                important = false, title = "Modul $name: ${m.status.label}", text = "Stav: ${old.label} → ${m.status.label}",
+                important = false, title = "Modul ${raw(name)}: ${m.status.label}", text = "Stav: ${old.label} → ${m.status.label}",
                 module = name, tsMs = now, mergeGroup = "modstate:$name",
             )
         }
@@ -66,20 +69,23 @@ object StatusDiff {
             out += RpiEvent(
                 key = "load:$host:$issue:${now / 60_000}", type = "system.alert", category = Category.LOAD,
                 important = issue == "overheating", title = ISSUE_TEXT[issue] ?: "Zátěž: $issue",
-                text = detail + (cur.advice.candidates.firstOrNull()?.let { " · nejnáročnější: ${it.first}" } ?: ""),
+                text = detail + (cur.advice.candidates.firstOrNull()?.let { " · nejnáročnější: ${raw(it.first)}" } ?: ""),
                 module = "utility", tsMs = now, mergeGroup = "load:$issue",
             )
         }
         return out
     }
 
-    /** Pohyb z `camera.get_status_info.motion_count` (roste; po restartu kamery se nuluje). */
+    /**
+     * Pohyb z `camera.get_status_info.motion_count` (roste; po restartu kamery začíná od nuly, takže menší číslo
+     * = tolik pohybů od restartu). Čas je v klíči kvůli tomu, že se počty po restartu opakují.
+     */
     fun motion(prevCount: Int?, count: Int, host: String, now: Long): RpiEvent? {
-        if (prevCount == null || count <= prevCount) return null
-        val delta = count - prevCount
-        val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(now))
+        val delta = when { prevCount == null -> 0; count < prevCount -> count; else -> count - prevCount }
+        if (delta <= 0) return null
+        val time = hhmm(now)
         return RpiEvent(
-            key = "motion:$host:$count", type = "camera.motion", category = Category.MOTION, important = true,
+            key = "motion:$host:$count:$now", type = "camera.motion", category = Category.MOTION, important = true,
             title = "Pohyb zaznamenán", text = if (delta > 1) "$time · ${delta}× od poslední kontroly" else "v $time",
             module = "camera", tsMs = now, mergeGroup = "motion",
         )
@@ -126,12 +132,9 @@ class SseEventSource(private val client: RpiClient) {
     data class SseMessage(val id: Long?, val event: String, val data: JsonElement?)
 
     /** [onOpen] se zavolá hned po navázání streamu – push je aktivní i když se zrovna nic neděje (jen pingy). */
-    suspend fun run(lastId: Long?, onOpen: suspend () -> Unit = {}, onMessage: suspend (SseMessage) -> Unit) = withContext(Dispatchers.IO) {
+    suspend fun run(lastId: Long?, onOpen: suspend () -> Unit = {}, onMessage: suspend (SseMessage) -> Unit) = try {
         val headers = buildMap { put("Accept", "text/event-stream"); lastId?.let { put("Last-Event-ID", it.toString()) } }
-        val resp = try {
-            client.openStream("/api/events/stream" + (lastId?.let { "?since=$it" } ?: ""), readTimeoutMs = 60_000, headers = headers)
-        } catch (e: RpiError.NotFound) { throw Unsupported }
-        resp.use { r ->
+        client.stream("/api/events/stream" + (lastId?.let { "?since=$it" } ?: ""), readTimeoutMs = 60_000, headers = headers) { r ->
             if (r.header("Content-Type")?.startsWith("text/event-stream") != true) throw Unsupported
             onOpen()
             val src = r.body.source()
@@ -153,13 +156,12 @@ class SseEventSource(private val client: RpiClient) {
                 }
             }
         }
-    }
+    } catch (e: RpiError.NotFound) { throw Unsupported }
 
     companion object {
-        private fun hhmm(ms: Long) = java.text.SimpleDateFormat("H:mm", java.util.Locale.getDefault()).format(java.util.Date(ms))
-        /** ISO čas z Pi (lokální, bez zóny) → epoch ms v zóně telefonu. */
+        /** ISO čas z Pi (místní, bez zóny) → epoch ms. */
         fun isoToMs(s: String): Long? = runCatching {
-            java.time.LocalDateTime.parse(s.take(19)).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            java.time.LocalDateTime.parse(s.take(19)).atZone(PiTime.zone).toInstant().toEpochMilli()
         }.getOrNull()
 
         /** Doba od vynechaného krmení nerozhoduje, proto [RpiEvent.tsMs] = teď; „kdy“ je v textu. */
@@ -193,17 +195,17 @@ class SseEventSource(private val client: RpiClient) {
                     RpiEvent(key, type, Category.FEEDER, r != "ok", if (r == "ok") "Nakrmeno" else "Krmení: $r", "Zdroj: ${d["source"].str.orEmpty()}", "fishfeeder", now) }
                 type == "fishfeeder.missed" -> missedFeeding(key, type, d, now)
                 type == "module.status_changed" -> { val mod = d["module"].str ?: return null; val n = d["new"].str
-                    if (n == "error") RpiEvent(key, type, Category.MODULE_ERROR, true, "Modul $mod skončil chybou", "${d["old"].str} → $n", mod, now, "mod:$mod")
-                    else RpiEvent(key, type, Category.MODULE_STATE, false, "Modul $mod: $n", "${d["old"].str} → $n", mod, now, "modstate:$mod") }
+                    if (n == "error") RpiEvent(key, type, Category.MODULE_ERROR, true, "Modul ${raw(mod)} skončil chybou", "${d["old"].str} → $n", mod, now, "mod:$mod")
+                    else RpiEvent(key, type, Category.MODULE_STATE, false, "Modul ${raw(mod)}: $n", "${d["old"].str} → $n", mod, now, "modstate:$mod") }
                 type.startsWith("system.alert.") -> { val k = type.removePrefix("system.alert.")
                     RpiEvent(key, type, Category.LOAD, k == "temp", "Zátěž: $k", "Hodnota ${d["value"].str} (práh ${d["threshold"].str})", "utility", now, "load:$k") }
                 type == "system.throttle_needed" -> RpiEvent(key, type, Category.LOAD, true, "Server je přetížený", d["reasons"].toString(), "utility", now, "load:throttle")
-                type == "storage.mounted" -> RpiEvent(key, type, Category.STORAGE, false, "Disk připojen", "${d["device"].str} → ${d["path"].str}", "storage", now)
-                type == "storage.unmounted" -> RpiEvent(key, type, Category.STORAGE, false, "Disk odpojen", d["target"].str.orEmpty(), "storage", now)
-                type == "tunnel.started" -> RpiEvent(key, type, Category.TUNNEL, false, "Tunel běží", d["url"].str.orEmpty(), "tunnel", now)
-                type == "automation.rule_fired" -> RpiEvent(key, type, Category.AUTOMATION, false, "Pravidlo: ${d["name"].str}", "", "automation", now)
-                type == "smarthome.rule_fired" -> RpiEvent(key, type, Category.SMARTHOME, false, "Pravidlo: ${d["rule"].str}", "${d["entity"].str} = ${d["value"].str}", "smarthome", now)
-                type == "cron.job_run" -> RpiEvent(key, type, Category.CRON, false, "Úloha spuštěna", d["job"].str ?: d["job"].toString(), "utility", now)
+                type == "storage.mounted" -> RpiEvent(key, type, Category.STORAGE, false, "Disk připojen", raw("${d["device"].str} → ${d["path"].str}"), "storage", now)
+                type == "storage.unmounted" -> RpiEvent(key, type, Category.STORAGE, false, "Disk odpojen", raw(d["target"].str), "storage", now)
+                type == "tunnel.started" -> RpiEvent(key, type, Category.TUNNEL, false, "Tunel běží", raw(d["url"].str), "tunnel", now)
+                type == "automation.rule_fired" -> RpiEvent(key, type, Category.AUTOMATION, false, "Pravidlo: ${raw(d["name"].str)}", "", "automation", now)
+                type == "smarthome.rule_fired" -> RpiEvent(key, type, Category.SMARTHOME, false, "Pravidlo: ${raw(d["rule"].str)}", raw("${d["entity"].str} = ${d["value"].str}"), "smarthome", now)
+                type == "cron.job_run" -> RpiEvent(key, type, Category.CRON, false, "Úloha spuštěna", raw(d["job"].str ?: d["job"].toString()), "utility", now)
                 else -> null
             }
         }

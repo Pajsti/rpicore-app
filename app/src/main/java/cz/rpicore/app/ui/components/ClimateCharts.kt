@@ -67,8 +67,10 @@ private fun niceStep(span: Double): Double {
 }
 
 private fun fmtNum(v: Double, d: Int) = String.format(cz.rpicore.app.core.i18n.I18n.locale, "%.${d}f", v)
+/** Osa je v čase serveru, jako ostatní časy v aplikaci. */
+private fun calendar(ms: Long) = Calendar.getInstance(java.util.TimeZone.getTimeZone(cz.rpicore.app.core.model.PiTime.zone)).apply { timeInMillis = ms }
 private fun hhmm(ts: Long): String {
-    val c = Calendar.getInstance().apply { timeInMillis = ts * 1000 }
+    val c = calendar(ts * 1000)
     return "${c.get(Calendar.HOUR_OF_DAY)}:${c.get(Calendar.MINUTE).toString().padStart(2, '0')}"
 }
 
@@ -220,7 +222,7 @@ private fun Chart(pts: List<ClimPoint>, s: Series, t0: Long, t1: Long, rangeH: I
         fun X(t: Long) = L + (t - t0).toFloat() / (t1 - t0) * pw
         // hour ticks
         val stepH = if (rangeH <= 6) 1 else if (size.width < 560.dp.toPx()) 6 else 3
-        val c = Calendar.getInstance().apply { timeInMillis = t0 * 1000; set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }
+        val c = calendar(t0 * 1000).apply { set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }
         while (c.timeInMillis / 1000 < t0 + 600 || c.get(Calendar.HOUR_OF_DAY) % stepH != 0) c.add(Calendar.HOUR_OF_DAY, 1)
         val ticks = buildList { while (c.timeInMillis / 1000 <= t1) { add(c.timeInMillis / 1000); c.add(Calendar.HOUR_OF_DAY, stepH) } }
         ticks.forEach { t ->

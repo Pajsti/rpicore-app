@@ -12,7 +12,7 @@ data class CamItem(
     enum class Kind(val label: String) { CLIP("Pohyb"), SEGMENT("Nahrávání"), MANUAL("Ruční záznam"), SNAPSHOT("Snímek") }
     val isVideo get() = kind != Kind.SNAPSHOT
     val durationMs get() = endMs - startMs
-    fun day(zone: ZoneId = ZoneId.systemDefault()): LocalDate = java.time.Instant.ofEpochMilli(startMs).atZone(zone).toLocalDate()
+    fun day(zone: ZoneId = PiTime.zone): LocalDate = java.time.Instant.ofEpochMilli(startMs).atZone(zone).toLocalDate()
 }
 
 /**
@@ -22,7 +22,7 @@ data class CamItem(
 object CamFiles {
     private val RX = Regex("""^(clip|rec|manual|snap)_(\d{8})_(\d{6})""")
 
-    fun parseTime(name: String, zone: ZoneId = ZoneId.systemDefault()): Long? {
+    fun parseTime(name: String, zone: ZoneId = PiTime.zone): Long? {
         val m = RX.find(name) ?: return null
         val (d, t) = m.destructured.let { it.component2() to it.component3() }
         return runCatching {
@@ -32,7 +32,7 @@ object CamFiles {
     }
 
     /** [files] = položky z `/api/files` (name, path, size, size_str, mtime). */
-    fun parse(files: List<Map<String, Any?>>, zone: ZoneId = ZoneId.systemDefault()): List<CamItem> = files.mapNotNull { f ->
+    fun parse(files: List<Map<String, Any?>>, zone: ZoneId = PiTime.zone): List<CamItem> = files.mapNotNull { f ->
         val name = f["name"] as? String ?: return@mapNotNull null
         if (".tmp" in name) return@mapNotNull null
         val prefix = RX.find(name)?.groupValues?.get(1) ?: return@mapNotNull null

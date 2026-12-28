@@ -4,6 +4,9 @@ import cz.rpicore.app.ui.i18n.Icon
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
@@ -19,6 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cz.rpicore.app.core.i18n.I18n.raw
 import cz.rpicore.app.core.json.*
 import cz.rpicore.app.core.model.Perm
 import cz.rpicore.app.core.net.RequestClass
@@ -33,7 +37,7 @@ import androidx.compose.ui.draw.clip
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 
 private val IDEM = RequestClass.IDEMPOTENT_WRITE
@@ -63,14 +67,14 @@ fun MediaScreen() {
             when {
                 k["kind"].str == "unknown" -> {}
                 name == null -> Note("Žádný zvukový výstup – je připojený reproduktor nebo USB DAC?", NoteKind.WARN)
-                else -> Note("Hraje do: $name" + if (cfg?.get("bluetooth")?.get("enabled").bool == true && k["kind"].str != "bluetooth") " (reproduktor Bluetooth není připojený)" else "")
+                else -> Note("Hraje do: ${raw(name)}" + if (cfg?.get("bluetooth")?.get("enabled").bool == true && k["kind"].str != "bluetooth") " (reproduktor Bluetooth není připojený)" else "")
             }
         }
     }
     val spc = s?.media?.spotifyControl == true
     if (running) { if (spc) SpotifyQueueCard() else QueueCard(actions) }
     if (running) LibraryCard(actions)
-    RadioCard(cfg, running, actions) { cfgL.reload() }
+    RadioCard(cfg, running, actions) { cfgL.refresh() }
 
     var more by rememberSaveable { mutableStateOf(false) }
     if (cfg != null) {
@@ -79,7 +83,7 @@ fun MediaScreen() {
         }
         Reveal(more) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                key(cfgL.reloadKey) {
+                key(cfgL.version) {
                     AudioOutCard(cfg, running, actions)
                     if (running) BtReceiverCard(actions)
                     SpotifyCard(cfg, actions)
@@ -115,9 +119,7 @@ private fun PlayerCard(running: Boolean, cfg: JsonObject?, actions: Actions) {
     val g = LocalGraph.current
     val ui by g.media.ui.collectAsStateWithLifecycle()
     val m = ui.media
-    val scope = rememberCoroutineScope()
-    val snack = LocalSnackbar.current
-    val run: (suspend () -> Unit) -> Unit = { a -> scope.launch { runCatching { a() }.onFailure { snack.showSnackbar(it.message ?: "Chyba") } } }
+    val run: (suspend () -> Unit) -> Unit = actions::tap
     SectionCard {
         val pickCover = rememberCoverPicker(actions)
         val confirm = rememberConfirm()
@@ -146,7 +148,7 @@ private fun PlayerCard(running: Boolean, cfg: JsonObject?, actions: Actions) {
             }
             m?.context?.let { c ->
                 val t = mapOf("playlist" to "Playlist", "album" to "Album", "artist" to "Interpret", "show" to "Podcast")[m.contextType]
-                Text(if (t != null) "$t: $c" else c, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (t != null) "$t: ${raw(c)}" else raw(c), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         } else if (running) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -166,14 +168,16 @@ private fun PlayerCard(running: Boolean, cfg: JsonObject?, actions: Actions) {
             if ((m?.volume ?: 0) < 0) Note("Přehrávač nemá softwarový mixer – hlasitost řídí výstupní zařízení.", NoteKind.WARN)
             else VolumeRow(Icons.AutoMirrored.Filled.VolumeUp, if (sp) "DAC" else "Hlasitost", vol ?: serverVol, { vol = it }) {
                 val v = vol?.toInt() ?: return@VolumeRow
-                actions.run("vol", refresh = true, onDone = { vol = null }) { g.api.setVolume(v) }
+                actions.latest("vol", v, onDone = { sent -> withTimeoutOrNull(3_000) { g.server.refresh() }; if (vol?.toInt() == sent) vol = null },
+                    onFail = { vol = null }) { g.api.setVolume(it) }
             }
             // Spotify Soloist má vlastní hlasitost (jako posuvník v aplikaci Spotify) – druhý posuvník
             if (sp) {
                 var spVol by remember { mutableStateOf<Float?>(null) }
                 VolumeRow(Icons.Default.MusicNote, "Spotify", spVol ?: s_volume(m?.spotifyVolume), { spVol = it }, enabled = m?.spotifyVolume != null) {
                     val v = spVol?.toInt() ?: return@VolumeRow
-                    actions.run("spvol", refresh = true, onDone = { delay(600); spVol = null }) { g.media.setSpotifyVolume(v) }
+                    actions.latest("spvol", v, onDone = { sent -> delay(600); withTimeoutOrNull(3_000) { g.server.refresh() }; if (spVol?.toInt() == sent) spVol = null },
+                        onFail = { spVol = null }) { g.media.setSpotifyVolume(it) }
                 }
             }
             if (cfg?.get("bluetooth")?.get("enabled").bool == true) BtVolumeRow(actions)
@@ -202,7 +206,8 @@ private fun BtVolumeRow(actions: Actions) {
     val available = d?.get("available").bool == true && d["volume"].int != null
     VolumeRow(Icons.Default.Bluetooth, "Reproduktor", v ?: (d?.get("volume").int ?: 0).toFloat(), { v = it }, enabled = available) {
         val x = v?.toInt() ?: return@VolumeRow
-        actions.run("btvol", refresh = false, onDone = { v = null; bt.reload() }) { g.api.btSetVolume(x) }
+        actions.latest("btvol", x, onDone = { sent -> runCatching { bt.data = g.api.btGetVolume().obj }; if (v?.toInt() == sent) v = null },
+            onFail = { v = null }) { g.api.btSetVolume(it) }
     }
     if (!available && !bt.loading) Text("Bluetooth reproduktor není připojen.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
@@ -230,12 +235,12 @@ private fun QueueCard(actions: Actions) {
     }) {
         if (q.data == null && q.error != null) ErrorCard(q.error!!) { q.reload() }
         if (items.isEmpty() && q.data != null) Empty("Fronta je prázdná" + (if (m?.autoplay != false) " – po dohrání pokračuje knihovna" else "") + ". Písničky přidáš tlačítkem +.")
-        Column(Modifier.heightIn(max = 360.dp).verticalScrollSafe()) {
-            items.forEach { i ->
-                val pos = i["pos"].int ?: return@forEach
+        LazyColumn(Modifier.heightIn(max = 360.dp)) {
+            items(items.filter { it["pos"].int != null }) { i ->
+                val pos = i["pos"].int ?: 0
                 val isCur = pos == cur
                 val state = q.data?.get("state").str
-                ListRow(qName(i), listOfNotNull(if (isCur) mapOf("play" to "hraje", "pause" to "pozastaveno", "stop" to "další na řadě")[state] else null,
+                ListRow(raw(qName(i)), listOfNotNull(if (isCur) mapOf("play" to "hraje", "pause" to "pozastaveno", "stop" to "další na řadě")[state] else null,
                     i["duration"].double?.takeIf { it > 0 }?.let { mmss(it) }).joinToString(" · "),
                     onClick = { actions.run("qplay", onDone = { delay(400); q.reload() }) { g.api.media("queue_play", pos, cls = IDEM) } },
                     leading = {
@@ -264,10 +269,10 @@ private fun SpotifyQueueCard() {
         Text("Fronta Spotify – pořadí měníš v aplikaci Spotify.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (q.data == null && q.error != null) ErrorCard(q.error!!) { q.reload() }
         Column(Modifier.heightIn(max = 360.dp).verticalScrollSafe()) {
-            if (m != null && m.active) ListRow(listOf(m.artist, m.title).filter { it.isNotBlank() }.joinToString(" – "), if (m.playing) "hraje" else "pozastaveno",
+            if (m != null && m.active) ListRow(raw(listOf(m.artist, m.title).filter { it.isNotBlank() }.joinToString(" – ")), if (m.playing) "hraje" else "pozastaveno",
                 leading = { Box(Modifier.width(28.dp), contentAlignment = Alignment.Center) { Icon(Icons.AutoMirrored.Filled.VolumeUp, null, tint = MaterialTheme.colorScheme.primary) } })
             up.forEachIndexed { n, i ->
-                ListRow(listOf(i["artist"].str.orEmpty(), i["title"].str.orEmpty()).filter { it.isNotBlank() }.joinToString(" – "),
+                ListRow(raw(listOf(i["artist"].str.orEmpty(), i["title"].str.orEmpty()).filter { it.isNotBlank() }.joinToString(" – ")),
                     i["duration"].double?.takeIf { it > 0 }?.let { mmss(it) },
                     leading = { Box(Modifier.width(28.dp), contentAlignment = Alignment.Center) {
                         Text("${n + 1}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } })
@@ -295,7 +300,7 @@ private fun LibraryCard(actions: Actions) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             (listOf("Hudba" to "") + parts.mapIndexed { i, p -> p to parts.take(i + 1).joinToString("/") }).forEachIndexed { i, (n, p) ->
                 if (i > 0) Text(" / ", style = MaterialTheme.typography.bodySmall)
-                Text(n, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                Text(if (i == 0) n else raw(n), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     fontWeight = if (i == parts.size) FontWeight.Bold else null,
                     color = if (i == parts.size) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
                     modifier = if (i == parts.size) Modifier else Modifier.clickable { path = p; query = "" })
@@ -311,16 +316,16 @@ private fun LibraryCard(actions: Actions) {
             lib.loading && lib.data == null -> Loading()
             items.isEmpty() -> Empty(if (q.isNotEmpty()) "Nic nenalezeno" else "Prázdné – nahraj hudbu do ~/Music a klikni na Aktualizovat knihovnu.")
         }
-        Column(Modifier.heightIn(max = 480.dp).verticalScrollSafe()) {
-            items.take(400).forEach { i ->
+        LazyColumn(Modifier.heightIn(max = 480.dp), state = remember(path, q) { LazyListState() }) {
+            items(items) { i ->
                 val dir = i["directory"].str
-                if (dir != null) ListRow(name(i), "složka", Icons.Default.Folder, onClick = { path = dir; query = "" }) {
+                if (dir != null) ListRow(raw(name(i)), "složka", Icons.Default.Folder, onClick = { path = dir; query = "" }) {
                     SmallIconButton(Icons.Default.PlayArrow, "Přehrát složku", { actions.run("lib", "Přehrávám") { g.api.media("play_file", dir, cls = UNSAFE) } }, LocalSemantic.current.ok)
                     SmallIconButton(Icons.AutoMirrored.Filled.PlaylistAdd, "Přidat do fronty", { actions.run("libq", "Přidáno do fronty") { g.api.media("queue_add", dir, cls = UNSAFE) } })
                 } else {
                     val f = i["file"].str.orEmpty()
                     // klik pustí jen tuhle písničku; fronta zůstane prázdná a po konci pokračuje knihovna
-                    ListRow(name(i), listOfNotNull(i["album"].str?.takeIf { it.isNotBlank() }, (i["duration"].double ?: i["time"].double)?.takeIf { it > 0 }?.let { mmss(it) }).joinToString(" · "),
+                    ListRow(raw(name(i)), listOfNotNull(i["album"].str?.takeIf { it.isNotBlank() }?.let { raw(it) }, (i["duration"].double ?: i["time"].double)?.takeIf { it > 0 }?.let { mmss(it) }).joinToString(" · "),
                         onClick = { actions.run("lib", "Přehrávám") { g.api.media("play_track", f, cls = UNSAFE) } },
                         leading = { CoverArt(f, 40.dp, Modifier.clip(MaterialTheme.shapes.small).clickable { pickCover(f) }) }) {
                         SmallIconButton(Icons.AutoMirrored.Filled.PlaylistAdd, "Přidat do fronty", { actions.run("libq", "Přidáno do fronty") { g.api.media("queue_add", f, cls = UNSAFE) } })
@@ -344,10 +349,10 @@ private fun RadioCard(cfg: JsonObject?, running: Boolean, actions: Actions, relo
         if (cfg != null && stations.isEmpty()) Empty("Žádné stanice")
         stations.forEach { r ->
             val name = r["name"].str.orEmpty(); val url = r["url"].str.orEmpty()
-            ListRow(name, url, Icons.Default.Radio, trailing = {
+            ListRow(raw(name), raw(url), Icons.Default.Radio, trailing = {
                 if (isDash(url)) Badge("nespolehlivé", LocalSemantic.current.warn)
-                if (running) SmallIconButton(Icons.Default.PlayArrow, "Přehrát", { actions.run("radio", "Hraje: $name") { g.api.media("play_radio", name, cls = UNSAFE) } }, LocalSemantic.current.ok)
-                SmallIconButton(Icons.Default.Delete, "Odebrat", { confirm.ask("Odebrat stanici $name?") { actions.run("rrm", "Odebráno", onDone = { reload() }) { g.api.media("remove_radio", name, cls = IDEM) } } })
+                if (running) SmallIconButton(Icons.Default.PlayArrow, "Přehrát", { actions.run("radio", "Hraje: ${raw(name)}") { g.api.media("play_radio", name, cls = UNSAFE) } }, LocalSemantic.current.ok)
+                SmallIconButton(Icons.Default.Delete, "Odebrat", { confirm.ask("Odebrat stanici ${raw(name)}?") { actions.run("rrm", "Odebráno", onDone = { reload() }) { g.api.media("remove_radio", name, cls = IDEM) } } })
             })
         }
         if (running) {
@@ -386,7 +391,7 @@ private fun AudioOutCard(cfg: JsonObject, running: Boolean, actions: Actions) {
             Field("Název karty DACu", card, { card = it }, placeholder = "prázdné = první USB karta")
             if (running) OutlinedButton(onClick = { actions.run("cards", refresh = false, onDone = { cards = (it as? kotlinx.serialization.json.JsonElement).objects() }) { g.api.media("list_audio_cards") } }) { Text("Zvukové karty") }
             cards?.let { l -> if (l.isEmpty()) Empty("Žádné karty") else l.forEach { c ->
-                ListRow("${c["index"].str}: ${c["name"].str}", c["short"].str, Icons.Default.Memory, onClick = { card = c["name"].str.orEmpty() }) { if (c["usb"].bool == true) Badge("USB", LocalSemantic.current.ok) } } }
+                ListRow(raw("${c["index"].str}: ${c["name"].str}"), raw(c["short"].str), Icons.Default.Memory, onClick = { card = c["name"].str.orEmpty() }) { if (c["usb"].bool == true) Badge("USB", LocalSemantic.current.ok) } } }
         }
         if (mode == "bt") {
             Field("MAC adresa reproduktoru", mac, { mac = it.uppercase() }, placeholder = "AA:BB:CC:DD:EE:FF", mono = true)
@@ -403,13 +408,13 @@ private fun AudioOutCard(cfg: JsonObject, running: Boolean, actions: Actions) {
                 if (named.isEmpty()) Empty(if (l.isNotEmpty()) "Žádné pojmenované zařízení – je reprák v párovacím režimu?" else "Nic nenalezeno")
                 named.forEach { d ->
                     val m = d["mac"].str.orEmpty()
-                    ListRow(d["name"].str.orEmpty(), m, Icons.Default.Bluetooth) {
+                    ListRow(raw(d["name"].str), raw(m), Icons.Default.Bluetooth) {
                         TextButton(onClick = {
-                            actions.toast("Páruji $m (~20 s)…")
+                            actions.toast("Páruji ${raw(m)} (~20 s)…")
                             actions.run("pair", refresh = false, onDone = { r ->
                                 val o = (r as? kotlinx.serialization.json.JsonElement).obj
                                 output = (if (o?.get("ok").bool == true) "Spárováno – ulož výstup „Bluetooth“ a restartuj modul Média.\n\n" else "Párování selhalo\n\n") +
-                                    o?.get("steps").objects().joinToString("\n") { (if (it["ok"].bool == true) "✓ " else "✗ ") + it["step"].str + (it["output"].str?.let { o2 -> "\n   $o2" } ?: "") }
+                                    o?.get("steps").objects().joinToString("\n") { (if (it["ok"].bool == true) "✓ " else "✗ ") + it["step"].str + (it["output"].str?.let { o2 -> "\n   ${raw(o2)}" } ?: "") }
                                 if (o?.get("ok").bool == true) mac = m
                             }) { g.api.media("bt_pair", m, cls = UNSAFE, timeoutMs = 60_000) }
                         }) { Text("Spárovat") }
@@ -446,7 +451,7 @@ private fun BtReceiverCard(actions: Actions) {
         val reload: suspend (Any?) -> Unit = { st.reload() }
         ToggleRow("Telefon → RPIcore přes Bluetooth", enabled, { on ->
             actions.run("btrx-en", if (on) "Zapnuto" else "Vypnuto", onDone = reload) { g.api.media("bt_receiver_set", on, name, cls = IDEM) }
-        }, "Telefon se k RPIcore připojí jako k reproduktoru „$name“. Hraje do USB DACu.")
+        }, "Telefon se k RPIcore připojí jako k reproduktoru „${raw(name)}“. Hraje do USB DACu.")
         Badge(when {
             speaker -> "vypnuto – je připojený reproduktor"
             !enabled -> "vypnuto"
@@ -454,7 +459,7 @@ private fun BtReceiverCard(actions: Actions) {
             else -> "zapnuto"
         }, if (enabled && !speaker) sem.ok else sem.muted)
         d["streaming"].obj?.let { s ->
-            Note("Hraje z telefonu ${s["name"].str.orEmpty()}" + (s["title"].str?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""))
+            Note("Hraje z telefonu ${raw(s["name"].str)}" + (s["title"].str?.takeIf { it.isNotBlank() }?.let { ": ${raw(it)}" } ?: ""))
         }
         Note("Když se RPIcore připojí ke svému Bluetooth reproduktoru, přijímač se vypne a telefony odpojí. Pi Zero má jedno rádio pro Wi-Fi i Bluetooth, obojí najednou by sekalo.")
         Field("Název pro telefony", name, { name = it })
@@ -462,21 +467,21 @@ private fun BtReceiverCard(actions: Actions) {
             OutlinedButton(onClick = { actions.run("btrx-name", "Uloženo", onDone = reload) { g.api.media("bt_receiver_set", enabled, name.trim(), cls = IDEM) } }) { Text("Uložit") }
             if (enabled && !speaker) {
                 if (isPairing) OutlinedButton(onClick = { actions.run("btrx-pair", onDone = reload) { g.api.media("bt_receiver_stop_pairing", cls = IDEM) } }) { Text("Skrýt") }
-                else Button(onClick = { actions.run("btrx-pair", "Teď v Bluetooth nastavení telefonu vyber „$name“ a potvrď párování", onDone = reload) {
+                else Button(onClick = { actions.run("btrx-pair", "Teď v Bluetooth nastavení telefonu vyber „${raw(name)}“ a potvrď párování", onDone = reload) {
                     g.api.media("bt_receiver_pair", cls = IDEM) } }) { Text("Spárovat nový telefon") }
             }
         }
         d["phones"].arr?.mapNotNull { it.obj }?.forEach { p ->
             val mac = p["mac"].str ?: return@forEach
             val pn = p["name"].str ?: mac
-            ListRow(pn, mac + when {
+            ListRow(raw(pn), raw(mac) + when {
                 p["streaming"].bool == true -> " · hraje"
                 p["connected"].bool == true -> " · připojený"
                 p["blocked"].bool == true -> " · čeká na odpojení repráku"
                 else -> ""
             }, Icons.Default.Bluetooth) {
                 if (p["connected"].bool == true) TextButton({ actions.run("btrx-dc", "Odpojeno", onDone = reload) { g.api.media("bt_receiver_disconnect", mac, cls = IDEM) } }) { Text("Odpojit") }
-                TextButton({ confirm.ask("Zapomenout telefon $pn?", "Pro další připojení ho bude potřeba znovu spárovat.") {
+                TextButton({ confirm.ask("Zapomenout telefon ${raw(pn)}?", "Pro další připojení ho bude potřeba znovu spárovat.") {
                     actions.run("btrx-rm", "Zapomenuto", onDone = reload) { g.api.media("bt_receiver_forget", mac, cls = UNSAFE) } } }) { Text("Zapomenout") }
             }
         }
@@ -492,7 +497,7 @@ private fun SpotifyCard(cfg: JsonObject, actions: Actions) {
     var name by remember { mutableStateOf(sp?.get("name").str ?: "rpicore") }
     var br by remember { mutableIntStateOf(sp?.get("bitrate").int ?: 320) }
     SectionCard("Spotify Connect", Icons.Default.MusicNote) {
-        ToggleRow("Spotify Connect (librespot)", en, { en = it }, "V aplikaci Spotify se objeví jako „$name“.")
+        ToggleRow("Spotify Connect (librespot)", en, { en = it }, "V aplikaci Spotify se objeví jako „${raw(name)}“.")
         Field("Název zařízení", name, { name = it })
         if (sp?.get("engine").str == "soloist")
             Note("Spotify Soloist kvalitu nevolí – řídí ji aplikace Spotify (Nastavení › Kvalita zvuku, u Premium až Lossless).")

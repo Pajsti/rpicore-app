@@ -11,6 +11,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import cz.rpicore.app.core.i18n.I18n.raw
 import cz.rpicore.app.core.json.*
 import cz.rpicore.app.ui.*
 import cz.rpicore.app.ui.components.*
@@ -32,8 +33,8 @@ fun SmartHomeScreen() = ConfigModulePage("smarthome") { cfg, running, actions, r
         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             vals.forEach { (k, v) ->
                 SectionCard(modifier = Modifier.widthIn(min = 140.dp).weight(1f)) {
-                    Text(k.removePrefix("sensor."), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("${v["value"].str ?: "—"} ${v["unit"].str.orEmpty()}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Text(raw(k.removePrefix("sensor.")), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(raw("${v["value"].str ?: "—"} ${v["unit"].str.orEmpty()}"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -55,12 +56,12 @@ fun SmartHomeScreen() = ConfigModulePage("smarthome") { cfg, running, actions, r
         }
     }
     val dht = sen?.get("dht22").obj; val bmp = sen?.get("bmp280").obj
-    var dhtEn by remember { mutableStateOf(dht?.get("enabled").bool == true) }
-    var bmpEn by remember { mutableStateOf(bmp?.get("enabled").bool == true) }
+    val dhtEn = remember { Saved(dht?.get("enabled").bool == true) }
+    val bmpEn = remember { Saved(bmp?.get("enabled").bool == true) }
     SectionCard("Lokální senzory", Icons.Default.Thermostat) {
-        ToggleRow("DHT22 (teplota + vlhkost)", dhtEn, { v -> dhtEn = v; actions.run("dht", "Uloženo") { g.api.setConfig("smarthome", mapOf("sensors.dht22.enabled" to v)) } },
+        ToggleRow("DHT22 (teplota + vlhkost)", dhtEn.value, { on -> actions.save(dhtEn, on) { g.api.setConfig("smarthome", mapOf("sensors.dht22.enabled" to it)) } },
             "GPIO ${dht?.get("pin").str ?: "4"} · vyžaduje Adafruit_DHT")
-        ToggleRow("BMP280 (teplota)", bmpEn, { v -> bmpEn = v; actions.run("bmp", "Uloženo") { g.api.setConfig("smarthome", mapOf("sensors.bmp280.enabled" to v)) } },
+        ToggleRow("BMP280 (teplota)", bmpEn.value, { on -> actions.save(bmpEn, on) { g.api.setConfig("smarthome", mapOf("sensors.bmp280.enabled" to it)) } },
             "I²C ${bmp?.get("i2c_address").str ?: "0x76"}")
         Note("Po změně restartuj modul.")
     }
@@ -82,7 +83,7 @@ fun SmartHomeScreen() = ConfigModulePage("smarthome") { cfg, running, actions, r
         val l = rules.data.orEmpty()
         if (l.isEmpty()) Empty(if (running) "Žádná pravidla" else "Modul neběží")
         l.forEach { r ->
-            ListRow(r["name"].str.orEmpty(), "${r["entity"].str} ${r["operator"].str} ${r["value"].str} → ${r["action"].str}", Icons.Default.Bolt) {
+            ListRow(raw(r["name"].str), raw("${r["entity"].str} ${r["operator"].str} ${r["value"].str} → ${r["action"].str}"), Icons.Default.Bolt) {
                 SmallIconButton(Icons.Default.Delete, "Smazat", { confirm.ask("Smazat pravidlo?") { actions.run("shdel", "Smazáno", onDone = { rules.reload() }) { g.api.call("smarthome", "remove_rule", r["id"].str, cls = IDEMP) } } })
             }
         }
@@ -143,7 +144,7 @@ fun AutomationScreen() = ConfigModulePage("automation") { cfg, running, actions,
         if (rules.isEmpty()) Empty("Žádná pravidla")
         rules.forEach { r ->
             val id = r["id"].str
-            ListRow(r["name"].str.orEmpty(), "${r["trigger"].str} → ${r["action"].str}" + (r["fire_count"].int?.takeIf { it > 0 }?.let { " · ${it}×" } ?: ""), Icons.Default.Bolt,
+            ListRow(raw(r["name"].str), raw("${r["trigger"].str} → ${r["action"].str}") + (r["fire_count"].int?.takeIf { it > 0 }?.let { " · ${it}×" } ?: ""), Icons.Default.Bolt,
                 iconTint = if (r["enabled"].bool == true) sem.ok else sem.muted) {
                 Switch(r["enabled"].bool == true, { en -> actions.run("rt:$id", refresh = false, onDone = { rulesL.reload() }) { g.api.call("automation", "toggle_rule", id, en, cls = IDEMP) } }, enabled = running)
                 SmallIconButton(Icons.Default.Delete, "Smazat", { confirm.ask("Smazat pravidlo?") { actions.run("rd", "Smazáno", onDone = { rulesL.reload(); reload() }) { g.api.call("automation", "remove_rule", id, cls = IDEMP) } } })
@@ -170,8 +171,9 @@ fun AutomationScreen() = ConfigModulePage("automation") { cfg, running, actions,
         if (sws.isEmpty()) Empty("Žádná tlačítka")
         sws.forEach { s ->
             val id = s["id"].str
-            ListRow("${s["name"].str} · GPIO ${s["pin"].str}", listOf("1×: " + (s["on_single"].str?.ifBlank { null } ?: "—"), "2×: " + (s["on_double"].str?.ifBlank { null } ?: "—"),
-                "3×: " + (s["on_triple"].str?.ifBlank { null } ?: "—"), "držet: " + (s["on_hold"].str?.ifBlank { null } ?: "—")).joinToString(" · "), Icons.Default.RadioButtonChecked) {
+            fun act(k: String) = s[k].str?.ifBlank { null }?.let { raw(it) } ?: "—"
+            ListRow("${raw(s["name"].str)} · GPIO ${s["pin"].str}",
+                "1×: ${act("on_single")} · 2×: ${act("on_double")} · 3×: ${act("on_triple")} · držet: ${act("on_hold")}", Icons.Default.RadioButtonChecked) {
                 Switch(s["enabled"].bool == true, { en -> actions.run("st:$id", refresh = false, onDone = { swL.reload() }) { g.api.call("automation", "toggle_switch", id, en, cls = IDEMP) } }, enabled = running)
                 SmallIconButton(Icons.Default.Delete, "Smazat", { confirm.ask("Smazat tlačítko?") { actions.run("sd", "Smazáno", onDone = { swL.reload(); reload() }) { g.api.call("automation", "remove_switch", id, cls = IDEMP) } } })
             }

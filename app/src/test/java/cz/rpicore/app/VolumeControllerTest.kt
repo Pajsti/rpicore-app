@@ -35,4 +35,16 @@ class VolumeControllerTest {
         assertEquals(45, vc.onServerValue(45))
         scope.cancel()
     }
+    @Test fun volumeThatCannotBeSentGoesBack() = runTest {
+        val scope = TestScope(testScheduler)
+        val vc = VolumeController(scope, 120, { testScheduler.currentTime }) { throw java.io.IOException("bez spojení") }
+        vc.reset(30)
+        vc.set(60)
+        scope.advanceTimeBy(3_000)
+        assertEquals("zkouší se dál", 60, vc.volume.value)
+        scope.advanceTimeBy(20_000)
+        assertEquals(30, vc.volume.value)
+        assertEquals(45, vc.onServerValue(45))   // a dál zase platí, co je na serveru
+        scope.cancel()
+    }
 }

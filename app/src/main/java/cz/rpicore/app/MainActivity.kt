@@ -19,7 +19,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        pendingRoute = intent?.getStringExtra(EXTRA_ROUTE)
+        // Intent z oznámení zůstává: při obnovení okna nebo spuštění z přehledu aplikací už stránku znovu neotvírat.
+        val again = savedInstanceState != null || (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (!again) pendingRoute = intent?.getStringExtra(EXTRA_ROUTE)
         val g = RpicoreApp.graph
         setContent {
             val s by g.settings.flow.collectAsStateWithLifecycle()

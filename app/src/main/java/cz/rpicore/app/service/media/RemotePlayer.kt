@@ -78,9 +78,9 @@ class RemotePlayer(
 
         // Fronta MPD jako playlist → systém ví, zda existuje další/předchozí, a „Další“ = queue_play(pos+1).
         // Spotify: [předchozí, aktuální, další] – frontu zná jen Spotify, takže další/předchozí jsou vždy k dispozici.
-        val qlen = if (sp) 3 else if (external) 1 else (m.qlen ?: 1).coerceIn(1, 500)
-        val pos = curIndex(m, qlen)
-        val playlist = List(qlen) { i -> if (i == pos) current else MediaItemData.Builder("q$i").build() }
+        val w = queueWindow(m)
+        shown = w
+        val playlist = List(w.size) { i -> if (i == w.index) current else MediaItemData.Builder("q${w.start + i}").build() }
 
         val posMs = ((m.elapsedAt(System.currentTimeMillis()) ?: 0.0) * 1000).toLong()
         return State.Builder()
@@ -88,7 +88,7 @@ class RemotePlayer(
             .setPlayWhenReady(m.playing, PLAY_WHEN_READY_CHANGE_REASON_REMOTE)
             .setPlaybackState(STATE_READY)
             .setPlaylist(playlist)
-            .setCurrentMediaItemIndex(pos)
+            .setCurrentMediaItemIndex(w.index)
             .setContentPositionMs(if (m.playing) PositionSupplier.getExtrapolating(posMs, 1f) else PositionSupplier.getConstant(posMs))
             .setShuffleModeEnabled(ui.random == true)
             .setRepeatMode(if (sp && m.repeatMode == "track") REPEAT_MODE_ONE else if (ui.repeat == true) REPEAT_MODE_ALL else REPEAT_MODE_OFF)
@@ -111,14 +111,15 @@ class RemotePlayer(
     override fun handleSetPlayWhenReady(playWhenReady: Boolean) = run { if (playWhenReady) hub.play() else hub.pause() }
     override fun handleStop() = run { hub.stop() }
 
-    private fun curIndex(m: cz.rpicore.app.core.model.MediaState, qlen: Int) =
-        if (m.spotifyControl) 1 else if (!m.controllable) 0 else (m.pos ?: 0).coerceIn(0, qlen - 1)
+    /** Část fronty, kterou systém zná – čísla skladeb v příkazech od něj jsou v ní. */
+    private var shown = QueueWindow(0, 1, 0)
 
     override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
         val m = hub.ui.value.media
         val cur = if (m?.spotifyControl == true) 1 else m?.pos ?: 0
+        val index = if (mediaItemIndex == C_INDEX_UNSET) mediaItemIndex else shown.start + mediaItemIndex
         return run {
-            when (val a = seekAction(mediaItemIndex, cur, seekCommand, m?.spotifyControl == true)) {
+            when (val a = seekAction(index, cur, seekCommand, m?.spotifyControl == true)) {
                 SeekAction.Next -> hub.next()
                 SeekAction.Previous -> hub.prev()
                 SeekAction.InTrack -> hub.seek(positionMs.coerceAtLeast(0) / 1000.0)
@@ -167,7 +168,24 @@ class RemotePlayer(
         data object None : SeekAction
     }
 
+    /** Skladby od [start] (pořadí ve frontě na serveru), celkem [size]; hraje [index]-tá z nich. */
+    internal data class QueueWindow(val start: Int, val size: Int, val index: Int)
+
     internal companion object {
+        /** Víc skladeb by systému nešlo předat; u delší fronty se ukazuje okolí té, co hraje. */
+        const val MAX_QUEUE = 500
+
+        fun queueWindow(m: cz.rpicore.app.core.model.MediaState): QueueWindow = when {
+            m.spotifyControl -> QueueWindow(0, 3, 1)
+            !m.controllable -> QueueWindow(0, 1, 0)
+            else -> {
+                val len = (m.qlen ?: 1).coerceAtLeast(1)
+                val pos = (m.pos ?: 0).coerceIn(0, len - 1)
+                val start = (pos - MAX_QUEUE / 2).coerceIn(0, maxOf(0, len - MAX_QUEUE))
+                QueueWindow(start, minOf(len, MAX_QUEUE), pos - start)
+            }
+        }
+
         private const val C_TIME_UNSET = androidx.media3.common.C.TIME_UNSET
         private const val C_INDEX_UNSET = androidx.media3.common.C.INDEX_UNSET
 

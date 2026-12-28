@@ -31,6 +31,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import cz.rpicore.app.core.i18n.I18n.raw
 import cz.rpicore.app.core.json.*
 import cz.rpicore.app.core.model.Perm
 import cz.rpicore.app.ui.*
@@ -66,11 +67,11 @@ fun DevScreen() = ConfigModulePage("dev") { cfg, running, actions, reload ->
         val l = scripts.data.orEmpty()
         if (l.isEmpty()) Empty(if (running) "Žádné .py skripty v ~/scripts" else "Modul neběží")
         l.forEach { s ->
-            ListRow(s, null, Icons.Default.Description, mono = true) {
-                FilledTonalButton(enabled = !actions.isBusy("run:$s"), onClick = { confirm.ask("Spustit $s?", "Skript poběží na Raspberry Pi.", danger = false) {
-                    actions.toast("Spouštím $s…")
+            ListRow(raw(s), null, Icons.Default.Description, mono = true) {
+                FilledTonalButton(enabled = !actions.isBusy("run:$s"), onClick = { confirm.ask("Spustit ${raw(s)}?", "Skript poběží na Raspberry Pi.", danger = false) {
+                    actions.toast("Spouštím ${raw(s)}…")
                     actions.run("run:$s", refresh = false, onDone = { r -> val o = (r as? JsonElement).obj
-                        out = s to (o?.get("stdout").str.orEmpty() + (o?.get("stderr").str?.takeIf { it.isNotBlank() }?.let { "\n--- stderr ---\n$it" } ?: "") +
+                        out = raw(s) to raw(o?.get("stdout").str.orEmpty() + (o?.get("stderr").str?.takeIf { it.isNotBlank() }?.let { "\n--- stderr ---\n$it" } ?: "") +
                             "\n\nexit ${o?.get("exit_code").str} · ${o?.get("duration_ms").str} ms") }) { g.api.call("dev", "run_script", s, cls = UNSAFE_, timeoutMs = 120_000) }
                 } }) { Icon(Icons.Default.PlayArrow, null); cz.rpicore.app.ui.components.Gap(); Text("Spustit") }
             }
@@ -82,16 +83,16 @@ fun DevScreen() = ConfigModulePage("dev") { cfg, running, actions, reload ->
         if (l.isEmpty()) Empty("Žádné procesy")
         l.forEach { p ->
             val n = p["name"].str.orEmpty(); val on = p["running"].bool == true
-            ListRow(n, p["cmd"].str, Icons.Default.Terminal, iconTint = if (on) LocalSemantic.current.ok else LocalSemantic.current.muted) {
-                TextButton(onClick = { actions.run("out:$n", refresh = false, onDone = { r -> out = "Výstup: $n" to (r as? JsonElement).strings().joinToString("\n").ifBlank { "(prázdné)" } }) {
+            ListRow(raw(n), raw(p["cmd"].str), Icons.Default.Terminal, iconTint = if (on) LocalSemantic.current.ok else LocalSemantic.current.muted) {
+                TextButton(onClick = { actions.run("out:$n", refresh = false, onDone = { r -> out = "Výstup: ${raw(n)}" to raw((r as? JsonElement).strings().joinToString("\n")).ifBlank { "(prázdné)" } }) {
                     g.api.call("dev", "get_process_output", n, 200) } }) { Text("Výstup") }
-                if (on) TextButton(onClick = { confirm.ask("Zastavit proces $n?") { actions.run("stop:$n", "Zastaveno", onDone = { procs.reload() }) { g.api.call("dev", "stop_process", n, cls = IDEMP) } } }) {
+                if (on) TextButton(onClick = { confirm.ask("Zastavit proces ${raw(n)}?") { actions.run("stop:$n", "Zastaveno", onDone = { procs.reload() }) { g.api.call("dev", "stop_process", n, cls = IDEMP) } } }) {
                     Text("Stop", color = MaterialTheme.colorScheme.error) }
             }
         }
         Divider()
         Field("Název", pn, { pn = it }); Field("Příkaz", pc, { pc = it }, mono = true)
-        Button(enabled = running, onClick = { confirm.ask("Spustit proces?", pc, danger = false) {
+        Button(enabled = running, onClick = { confirm.ask("Spustit proces?", raw(pc), danger = false) {
             actions.run("start", "Proces spuštěn", onDone = { procs.reload() }) { g.api.call("dev", "start_process", pn, pc, cls = UNSAFE_) } } }) {
             Icon(Icons.Default.PlayArrow, null); cz.rpicore.app.ui.components.Gap(); Text("Spustit proces") }
     }
@@ -124,7 +125,7 @@ fun UtilityScreen() {
     val cfgL = rememberLoad("cfg") { g.api.config("utility").obj ?: JsonObject(emptyMap()) }
     val jobs = rememberLoad("jobs", enabled = running) { g.api.call("utility", "list_jobs").objects() }
     val confirm = rememberConfirm()
-    cfgL.data?.let { cfg -> key(cfgL.reloadKey) {
+    cfgL.data?.let { cfg -> key(cfgL.version) {
         val thr = cfg["throttle"].obj
         var en by remember { mutableStateOf(thr?.get("enabled").bool == true) }
         var auto by remember { mutableStateOf(thr?.get("auto_stop").bool == true) }
@@ -139,7 +140,7 @@ fun UtilityScreen() {
             Field("Teplota °C", temp, { temp = it.filter(Char::isDigit) }, number = true); Field("Interval měření (s)", iv, { iv = it.filter(Char::isDigit) }, number = true)
             Button(onClick = { actions.run("thr", "Uloženo") { g.api.setConfig("utility", mapOf("throttle.enabled" to en, "throttle.auto_stop" to auto,
                 "throttle.cpu_threshold" to (cpu.toIntOrNull() ?: 90), "throttle.ram_threshold" to (ram.toIntOrNull() ?: 92),
-                "throttle.temp_threshold" to (temp.toIntOrNull() ?: 80), "monitor_interval" to (iv.toIntOrNull() ?: 10))) } }) { Text("Uložit") }
+                "throttle.temp_threshold" to (temp.toIntOrNull() ?: 80), "monitor_interval" to (iv.toIntOrNull() ?: 10).coerceAtLeast(1))) } }) { Text("Uložit") }
         }
         ClimateSettings(cfg["climate"].obj, st.climate, running, actions)
     } }
@@ -149,7 +150,7 @@ fun UtilityScreen() {
         if (l.isEmpty()) Empty(if (running) "Žádné úlohy" else "Modul neběží")
         l.forEach { j ->
             val id = j["id"].str
-            ListRow("${j["name"].str} · ${j["cron"].str}", j["command"].str + (j["run_count"].int?.takeIf { it > 0 }?.let { " · ${it}×" } ?: ""), Icons.Default.Schedule) {
+            ListRow(raw("${j["name"].str} · ${j["cron"].str}"), raw(j["command"].str) + (j["run_count"].int?.takeIf { it > 0 }?.let { " · ${it}×" } ?: ""), Icons.Default.Schedule) {
                 Switch(j["enabled"].bool == true, { v -> actions.run("jt:$id", refresh = false, onDone = { jobs.reload() }) { g.api.call("utility", "toggle_job", id, v, cls = IDEMP) } })
                 SmallIconButton(Icons.Default.Delete, "Smazat", { confirm.ask("Smazat úlohu?") { actions.run("jd", "Smazáno", onDone = { jobs.reload() }) { g.api.call("utility", "remove_job", id, cls = IDEMP) } } })
             }
@@ -183,7 +184,7 @@ fun CastScreen() {
         Note("Modul hlásí chybu – nejčastěji chybí knihovna pychromecast.", NoteKind.WARN)
         Button(enabled = !actions.isBusy("inst"), onClick = { actions.toast("Instaluji…")
             actions.run("inst", refresh = false, onDone = { r -> val o = r as? JsonObject
-                out = if (o?.get("exit_code").int == 0) "Hotovo – restartuj modul Google Cast." else (o?.get("stdout").str ?: o?.get("stderr").str ?: o?.get("error").str).orEmpty() }) {
+                out = if (o?.get("exit_code").int == 0) "Hotovo – restartuj modul Google Cast." else raw(o?.get("stdout").str ?: o?.get("stderr").str ?: o?.get("error").str) }) {
                 g.api.shell("~/.rpicore-venv/bin/pip install pychromecast zeroconf 2>&1 | tail -5", 180_000) } }) { Text("Nainstalovat pychromecast") }
     }
     SectionCard("Zařízení", Icons.Default.Cast, actions = { if (running) TextButton(enabled = !actions.isBusy("disc"), onClick = { actions.toast("Hledám zařízení (~10 s)…")
@@ -192,7 +193,7 @@ fun CastScreen() {
         if (l.isEmpty()) Empty(if (running) "Nic nenalezeno – klikni Hledat" else "Modul neběží")
         l.forEach { d ->
             val n = d["name"].str.orEmpty()
-            ListRow(n, listOfNotNull(d["model"].str ?: d["type"].str, d["host"].str, d["app"].str ?: "nečinné", d["volume"].int?.let { "$it %" }).joinToString(" · "), Icons.Default.Cast) {
+            ListRow(raw(n), listOfNotNull(raw(d["model"].str ?: d["type"].str).ifEmpty { null }, d["host"].str?.let { raw(it) }, d["app"].str?.let { raw(it) } ?: "nečinné", d["volume"].int?.let { "$it %" }).joinToString(" · "), Icons.Default.Cast) {
                 SmallIconButton(Icons.Default.VolumeUp, "Hlasitost", { volDev = n to (d["volume"].int ?: 50).toFloat() })
                 SmallIconButton(Icons.Default.PlayArrow, "Pustit", { mediaDev = n }, LocalSemantic.current.ok)
                 SmallIconButton(Icons.Default.Stop, "Zastavit", { actions.run("quit:$n", "Zastaveno", onDone = { devs.reload() }) { g.api.call("googlecast", "quit_app", n, cls = IDEMP) } })
@@ -215,7 +216,7 @@ fun CastScreen() {
 
     volDev?.let { (dev, v0) ->
         var v by remember(dev) { mutableFloatStateOf(v0) }
-        AlertDialog(onDismissRequest = { volDev = null }, title = { Text("Hlasitost – $dev") }, text = {
+        AlertDialog(onDismissRequest = { volDev = null }, title = { Text("Hlasitost – ${raw(dev)}") }, text = {
             Column { Slider(v, { v = it }, valueRange = 0f..100f); Text("${v.toInt()} %") }
         }, confirmButton = { TextButton(onClick = { actions.run("cv", "Nastaveno", onDone = { devs.reload() }) { g.api.call("googlecast", "set_volume", dev, v.toInt(), cls = IDEMP) }; volDev = null }) { Text("Nastavit") } },
             dismissButton = { Row {
@@ -225,7 +226,7 @@ fun CastScreen() {
     }
     mediaDev?.let { dev ->
         var url by remember(dev) { mutableStateOf("") }; var ct by remember(dev) { mutableStateOf("audio/mpeg") }; var title by remember(dev) { mutableStateOf("RPIcore") }
-        AlertDialog(onDismissRequest = { mediaDev = null }, title = { Text("Pustit na $dev") }, text = {
+        AlertDialog(onDismissRequest = { mediaDev = null }, title = { Text("Pustit na ${raw(dev)}") }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Field("URL", url, { url = it }, placeholder = "https://… (mp4, mp3, rádio)")
                 Choice("Typ", listOf("video/mp4" to "Video (MP4)", "audio/mpeg" to "Audio / rádio (MP3)", "audio/aac" to "Audio (AAC)"), ct) { ct = it }
@@ -234,7 +235,7 @@ fun CastScreen() {
                     AssistChip({ url = u; title = n; ct = "audio/mpeg" }, { Text(n) }) } }
             }
         }, confirmButton = { TextButton(enabled = url.isNotBlank(), onClick = {
-            actions.run("cast", "Přehrává se na $dev", onDone = { mediaDev = null; devs.reload() }) { g.api.call("googlecast", "cast_url", dev, url, ct, title, cls = UNSAFE_, timeoutMs = 30_000) } }) { Text("Pustit") } },
+            actions.run("cast", "Přehrává se na ${raw(dev)}", onDone = { mediaDev = null; devs.reload() }) { g.api.call("googlecast", "cast_url", dev, url, ct, title, cls = UNSAFE_, timeoutMs = 30_000) } }) { Text("Pustit") } },
             dismissButton = { TextButton(onClick = { mediaDev = null }) { Text("Zrušit") } })
     }
     out?.let { OutputDialog("pychromecast", it, { out = null }) }
@@ -242,41 +243,64 @@ fun CastScreen() {
 
 // ---------------------------------------------------------------- Logy (živě přes SSE)
 
-private fun logLevel(l: String) = Regex("""\b(ERROR|CRITICAL|WARNING|DEBUG)\b""").find(l)?.value?.lowercase().orEmpty()
+private val LEVEL = Regex("""\b(ERROR|CRITICAL|WARNING|DEBUG)\b""")
+private class LogLine(val text: String) { val level = LEVEL.find(text)?.value?.lowercase().orEmpty() }
+
+/** Co z [fresh] (konec logu na serveru) za řádky [have] ještě chybí; null = nenavazuje to na sebe. */
+internal fun logRest(have: List<String>, fresh: List<String>): List<String>? {
+    for (i in fresh.indices.reversed()) {
+        val k = minOf(i + 1, have.size, 5)      // stejných řádků může být víc, rozhodne jich několik po sobě
+        if (k > 0 && fresh.subList(i + 1 - k, i + 1) == have.takeLast(k)) return fresh.drop(i + 1)
+    }
+    return null
+}
 
 @Composable
 fun LogsScreen() {
     val g = LocalGraph.current
     val s by g.server.status.collectAsStateWithLifecycle()
     if (s?.can(Perm.CONSOLE) == false) { Column(Modifier.padding(12.dp)) { LockedCard(Perm.CONSOLE) }; return }
-    val lines = remember { mutableStateListOf<String>() }
+    val lines = remember { mutableStateListOf<LogLine>() }
     var filter by remember { mutableStateOf("") }
     var level by remember { mutableStateOf("") }
     var live by remember { mutableStateOf(true) }
     var liveState by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableIntStateOf(0) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(reload) {
-        runCatching { g.api.logs(400)["lines"].strings() }.onSuccess { l -> lines.clear(); lines.addAll(l.map { it.stripAnsi() }) }
-            .onFailure { liveState = it.message }
+    /** Doplní konec logu ze serveru za to, co už je na obrazovce, a vrátí jeho řádky. */
+    suspend fun load(): List<String> {
+        val fresh = g.api.logs(400)["lines"].strings().map { it.stripAnsi().trimEnd() }
+        withContext(Dispatchers.Main) {
+            val rest = logRest(lines.map { it.text }, fresh)
+            if (rest == null) lines.clear()
+            lines.addAll((rest ?: fresh).map(::LogLine))
+        }
+        return fresh
     }
-    LaunchedEffect(live) {
-        if (!live) { liveState = null; return@LaunchedEffect }
+    LaunchedEffect(live, reload) {
+        if (!live) {
+            liveState = null
+            if (reload > 0) runCatching { load() }.onFailure { liveState = it.message }
+            return@LaunchedEffect
+        }
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (isActive) {
                 try {
-                    liveState = "● Živě"
-                    withContext(Dispatchers.IO) {
-                        g.client.openStream("/api/logs/stream", readTimeoutMs = 0, headers = mapOf("Accept" to "text/event-stream")).use { r ->
-                            val src = r.body.source()
-                            while (isActive) {
-                                val ln = src.readUtf8Line() ?: break
-                                if (ln.startsWith("data:")) {
-                                    val line = runCatching { RpiJson.parseToJsonElement(ln.removePrefix("data:").trim())["line"].str }.getOrNull() ?: continue
-                                    withContext(Dispatchers.Main) {
-                                        lines.add(line.stripAnsi())
-                                        if (lines.size > 3000) lines.removeRange(0, 1000)
-                                    }
+                    g.client.stream("/api/logs/stream", readTimeoutMs = 0, headers = mapOf("Accept" to "text/event-stream")) { r ->
+                        // Načíst až s otevřeným spojením, ať mezi tím nic nechybí. Co přišlo oběma cestami, přijde ze spojení podruhé.
+                        val known = ArrayDeque(load().takeLast(100))
+                        liveState = "● Živě"
+                        val src = r.body.source()
+                        while (true) {
+                            val ln = src.readUtf8Line() ?: break
+                            if (ln.startsWith("data:")) {
+                                val line = runCatching { RpiJson.parseToJsonElement(ln.removePrefix("data:").trim())["line"].str }.getOrNull()?.stripAnsi()?.trimEnd() ?: continue
+                                val i = known.indexOf(line)
+                                if (i >= 0) { repeat(i + 1) { known.removeFirst() }; continue }
+                                known.clear()
+                                withContext(Dispatchers.Main) {
+                                    lines.add(LogLine(line))
+                                    if (lines.size > 3000) lines.removeRange(0, 1000)
                                 }
                             }
                         }
@@ -288,9 +312,8 @@ fun LogsScreen() {
         }
     }
     val shown = lines.filter { l ->
-        val c = logLevel(l)
-        (level != "error" || c == "error" || c == "critical") && (level != "warning" || c in setOf("warning", "error", "critical")) &&
-            (filter.isBlank() || l.contains(filter, ignoreCase = true))
+        val bad = l.level == "error" || l.level == "critical"
+        (level != "error" || bad) && (level != "warning" || bad || l.level == "warning") && (filter.isBlank() || l.text.contains(filter, ignoreCase = true))
     }.takeLast(1500)
     val listState = rememberLazyListState()
     // Sledovat konec, dokud uživatel sám neodroluje nahoru; návrat na konec sledování obnoví.
@@ -299,7 +322,7 @@ fun LogsScreen() {
         androidx.compose.runtime.snapshotFlow { listState.isScrollInProgress to listState.canScrollForward }
             .collect { (scrolling, fwd) -> if (scrolling) follow = !fwd }
     }
-    LaunchedEffect(shown.size, follow) {
+    LaunchedEffect(shown.lastOrNull(), follow) {
         if (follow && shown.isNotEmpty()) { withFrameNanos { }; listState.scrollToItem(shown.size - 1) }
     }
     val sem = LocalSemantic.current
@@ -319,8 +342,8 @@ fun LogsScreen() {
         SelectionContainer(Modifier.weight(1f)) {
             LazyColumn(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.medium).padding(8.dp), state = listState) {
                 items(shown) { l ->
-                    val c = when (logLevel(l)) { "error", "critical" -> sem.err; "warning" -> sem.warn; "debug" -> sem.muted; else -> MaterialTheme.colorScheme.onSurface }
-                    Text(l, color = c, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 14.sp)
+                    val c = when (l.level) { "error", "critical" -> sem.err; "warning" -> sem.warn; "debug" -> sem.muted; else -> MaterialTheme.colorScheme.onSurface }
+                    androidx.compose.material3.Text(l.text, color = c, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 14.sp)
                 }
             }
         }
@@ -346,12 +369,12 @@ fun TerminalScreen() {
     fun runCmd(c0: String) {
         val c = c0.trim(); if (c.isEmpty() || busy) return
         hist.remove(c); hist.add(0, c); cmd = ""; busy = true
-        out.add(TermLine("$ $c", "cmd"))
+        out.add(TermLine(raw("$ $c"), "cmd"))
         scope.launch {
             try {
                 val r = g.api.shell(c)
-                r["stdout"].str?.trimEnd()?.takeIf { it.isNotEmpty() }?.let { out.add(TermLine(it.stripAnsi(), "")) }
-                r["stderr"].str?.trimEnd()?.takeIf { it.isNotEmpty() }?.let { out.add(TermLine(it.stripAnsi(), "err")) }
+                r["stdout"].str?.trimEnd()?.takeIf { it.isNotEmpty() }?.let { out.add(TermLine(raw(it.stripAnsi()), "")) }
+                r["stderr"].str?.trimEnd()?.takeIf { it.isNotEmpty() }?.let { out.add(TermLine(raw(it.stripAnsi()), "err")) }
                 r["exit_code"].int?.takeIf { it != 0 }?.let { out.add(TermLine("exit $it", "debug")) }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e
             } catch (e: Exception) { out.add(TermLine("Chyba: " + (if (e is cz.rpicore.app.core.net.RpiError.Timeout && e.sent) "server neodpověděl – příkaz možná proběhl" else e.message), "err"))
@@ -372,7 +395,7 @@ fun TerminalScreen() {
             }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            (hist.take(5) + quick.filter { it !in hist }).forEach { c -> AssistChip({ runCmd(c) }, { Text(c, maxLines = 1, overflow = TextOverflow.Ellipsis, fontFamily = FontFamily.Monospace) }, Modifier.widthIn(max = 220.dp)) }
+            (hist.take(5) + quick.filter { it !in hist }).forEach { c -> AssistChip({ runCmd(c) }, { Text(raw(c), maxLines = 1, overflow = TextOverflow.Ellipsis, fontFamily = FontFamily.Monospace) }, Modifier.widthIn(max = 220.dp)) }
         }
         OutlinedTextField(cmd, { cmd = it }, Modifier.fillMaxWidth(), placeholder = { Text("příkaz…") }, singleLine = true,
             textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
@@ -407,14 +430,14 @@ fun TailscaleScreen() {
     val confirm = rememberConfirm()
     val sem = LocalSemantic.current
     fun ts(cmd: String) = actions.run("ts", refresh = false, onDone = { r -> val o = r as? JsonObject
-        out = (o?.get("stdout").str?.ifBlank { null } ?: o?.get("stderr").str?.ifBlank { null } ?: o?.get("error").str ?: "hotovo"); info.reload() }) { g.api.shell(cmd, 120_000) }
+        out = (o?.get("stdout").str?.ifBlank { null } ?: o?.get("stderr").str?.ifBlank { null } ?: o?.get("error").str)?.let { raw(it) } ?: "hotovo"; info.reload() }) { g.api.shell(cmd, 120_000) }
     val d = info.data
     SectionCard("Tailscale", Icons.Default.VpnLock) {
         if (d == null) { Loading(); return@SectionCard }
         val (installed, conn, iphn) = d
         Badge(if (conn) "připojeno" else if (installed) "nepřipojeno" else "nenainstalováno", if (conn) sem.ok else sem.warn)
-        if (conn) { KeyValue("IP", iphn.first, mono = true); KeyValue("Hostname", iphn.second)
-            KeyValue("Panel", "http://${iphn.second}:${g.client.activeUrl("/")?.port ?: 8888}") }
+        if (conn) { KeyValue("IP", iphn.first, mono = true); KeyValue("Hostname", raw(iphn.second))
+            KeyValue("Panel", "http://${raw(iphn.second)}:${g.client.activeUrl("/")?.port ?: 8888}") }
         Buttons {
             if (!installed) Button(onClick = { confirm.ask("Nainstalovat Tailscale?", "Spustí na RPi oficiální instalační skript z tailscale.com.", danger = false) { ts("curl -fsSL https://tailscale.com/install.sh | sh") } }) { Text("Nainstalovat") }
             if (installed && !conn) FilledTonalButton(onClick = { ts("tailscale up --timeout=20s 2>&1") }) { Text("Připojit") }

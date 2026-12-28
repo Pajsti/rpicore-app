@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Build
+import cz.rpicore.app.core.i18n.I18n.raw
 import cz.rpicore.app.core.json.str
 import androidx.wear.compose.material3.SwitchButton
 import cz.rpicore.app.core.json.bool
@@ -57,7 +58,7 @@ fun SystemScreen(go: (String) -> Unit) {
     val console = s?.can(Perm.CONSOLE) == true
     val fan = rememberLoad("fan", console) { if (console) g.api.system("fan") else null }
     ListScreen {
-        item { Header(s?.host?.hostname ?: "Systém") }
+        item { Header(s?.host?.hostname?.let { raw(it) } ?: "Systém") }
         val st = s ?: run { item { Spinner() }; return@ListScreen }
         item { InfoRow("CPU", "${fmt0(st.stats.cpuPercent)} %") }
         item { InfoRow("Teplota", "${fmt1(st.stats.cpuTemp)} °C") }
@@ -77,12 +78,10 @@ fun SystemScreen(go: (String) -> Unit) {
         if (console) item { NavButton("Síť", Icons.Default.Lan, "Tailscale · Wake-on-LAN") { go("network") } }
         if (console) item { NavButton("USB / DAC", Icons.Default.Usb, "Stav a oprava zvukovky") { go("usb") } }
         if (st.can(Perm.CONSOLE)) item { NavButton("Logy", Icons.AutoMirrored.Filled.Article) { go("logs") } }
-        if (st.can(Perm.MODULES)) {
+        if (console) {
             item { Header("Napájení") }
             item { ActionButton("Restart služby", Icons.Default.RestartAlt, enabled = !actions.isBusy("power")) { ask = POWER[0] } }
             item { ActionButton("Zastavit službu", Icons.Default.Stop, enabled = !actions.isBusy("power")) { ask = POWER[1] } }
-        }
-        if (console) {
             item { ActionButton("Restart RPi", Icons.Default.Refresh, enabled = !actions.isBusy("power")) { ask = POWER[2] } }
             item { ActionButton("Vypnout RPi", Icons.Default.PowerSettingsNew, enabled = !actions.isBusy("power")) { ask = POWER[3] } }
         }
@@ -143,7 +142,7 @@ fun LogsScreen() {
             logs.data == null -> item { Spinner() }
         }
         logs.data.orEmpty().forEach { line ->
-            item { Text(line, fontSize = 11.sp, lineHeight = 13.sp, modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)) }
+            item { androidx.wear.compose.material3.Text(line, fontSize = 11.sp, lineHeight = 13.sp, modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)) }
         }
     }
 }
@@ -166,7 +165,7 @@ fun UsbScreen() {
                     "ok" -> "DAC je připojený a funguje."
                     "card_missing" -> "DAC je na USB, ale chybí zvuková karta."
                     "no_device" -> "Na USB není DAC. Přepoj konektor jedním pevným zasunutím, pak zkontroluj znovu."
-                    else -> usb.data["text"].str?.lines()?.lastOrNull { it.isNotBlank() } ?: "Neznámý stav"
+                    else -> usb.data["text"].str?.lines()?.lastOrNull { it.isNotBlank() }?.let { raw(it) } ?: "Neznámý stav"
                 }) }
                 if (state == "card_missing") item {
                     ActionButton("Opravit", Icons.Default.Build, primary = true, enabled = !actions.isBusy("usb"), secondary = "bez restartu") {

@@ -6,13 +6,20 @@ import cz.rpicore.app.core.json.get
 import cz.rpicore.app.core.json.jsonObjectOf
 import cz.rpicore.app.core.json.str
 import cz.rpicore.app.core.json.toJsonElement
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import okhttp3.Call
@@ -30,6 +37,7 @@ import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -155,20 +163,31 @@ class RpiClient(
     class RawResponse(val code: Int, val contentType: String?, val body: ByteArray)
 
     /**
-     * Otevře dlouhý stream (MJPEG, MP3, SSE). Volající musí [Response.close]. Bez opakování (streamy si
-     * reconnect řídí samy). [readTimeoutMs] 0 = bez limitu.
+     * Dlouhý stream (MJPEG, SSE). [read] odpověď čte mimo hlavní vlákno. Zrušení korutiny (konec hlídání, odchod
+     * z obrazovky) spojení hned zavře – čekající čtení by samo o zrušení nevědělo a stream by běžel dál.
+     * Reconnect si streamy řídí samy. [readTimeoutMs] 0 = bez limitu.
      */
-    suspend fun openStream(path: String, readTimeoutMs: Long = 0, headers: Map<String, String> = emptyMap()): Response {
-        val client = http.newBuilder().readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS).build()
-        return exec(path, RequestClass.READ, null, { url ->
-            Request.Builder().url(url).get().apply { headers.forEach { (k, v) -> header(k, v) } }
-        }, client = client, keepOpen = true) { r ->
-            if (r.header("Content-Type").orEmpty().startsWith("application/json")) {
-                val j = parseJson(r, path); r.close(); checkOk(j)
-                throw RpiError.Protocol("stream nedostupný")
+    suspend fun <T> stream(path: String, readTimeoutMs: Long = 0, headers: Map<String, String> = emptyMap(), read: suspend (Response) -> T): T = coroutineScope {
+        val open = AtomicReference<Call?>()
+        val client = http.newBuilder().readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
+            .addInterceptor { chain -> open.set(chain.call()); chain.proceed(chain.request()) }.build()
+        val closer = launch(Dispatchers.IO, CoroutineStart.UNDISPATCHED) { try { awaitCancellation() } finally { open.get()?.cancel() } }
+        try {
+            withContext(Dispatchers.IO) {
+                exec(path, RequestClass.READ, null, { url ->
+                    Request.Builder().url(url).get().apply { headers.forEach { (k, v) -> header(k, v) } }
+                }, client = client, keepOpen = true) { r ->
+                    if (r.header("Content-Type").orEmpty().startsWith("application/json")) {
+                        val j = parseJson(r, path); r.close(); checkOk(j)
+                        throw RpiError.Protocol("stream nedostupný")
+                    }
+                    r
+                }.use { read(it) }
             }
-            r
-        }
+        } catch (e: Exception) {
+            ensureActive() // přerušené čtení po zrušení není chyba spojení
+            throw e
+        } finally { closer.cancel() }
     }
 
     /** Ruční přihlášení z UI. Při úspěchu uloží heslo. */

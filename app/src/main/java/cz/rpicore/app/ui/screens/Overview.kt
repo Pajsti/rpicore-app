@@ -16,6 +16,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cz.rpicore.app.core.i18n.I18n.raw
 import cz.rpicore.app.core.model.ModStatus
 import cz.rpicore.app.core.model.Perm
 import cz.rpicore.app.core.model.Status
@@ -26,7 +27,6 @@ import cz.rpicore.app.core.json.arr
 import cz.rpicore.app.core.json.long
 import cz.rpicore.app.core.json.double
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -41,7 +41,7 @@ fun OverviewScreen() {
     val running = st.modules.values.count { it.status == ModStatus.RUNNING }
 
     Column {
-        Text(st.host.hostname.ifBlank { "RPIcore" }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text(raw(st.host.hostname.ifBlank { "RPIcore" }), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Text(listOfNotNull(st.host.ip.takeIf { it.isNotBlank() }, st.host.uptimeS.takeIf { it > 0 }?.let { "běží " + dur(it) },
             "$running " + when (running) { 1 -> "modul"; in 2..4 -> "moduly"; else -> "modulů" } + " aktivních").joinToString(" · "),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -54,9 +54,7 @@ fun OverviewScreen() {
         { m -> StatTile(Icons.Default.Dns, "RAM", fmt(x.ramPercent, 0, " %"), "${x.ramUsedMb?.toInt() ?: 0} / ${x.ramTotalMb?.toInt() ?: 0} MB", x.ramPercent, levelColor(x.ramPercent, 75.0, 90.0), m) },
         { m -> StatTile(Icons.Default.Storage, "Disk", fmt(x.diskPercent, 0, " %"), "${fmt(x.diskFreeGb, 1, "")} GB volno", x.diskPercent, levelColor(x.diskPercent, 80.0, 92.0), m) },
     )
-    cz.rpicore.app.ui.components.TileGrid(tiles)
-    run {
-    }
+    TileGrid(tiles)
 
     if (st.advice.issues.isNotEmpty()) {
         Note("Vysoká zátěž: " + st.advice.issues.joinToString(", ") +
@@ -70,7 +68,7 @@ fun OverviewScreen() {
         ServerImage("/rpicore/snapshot", Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(MaterialTheme.shapes.medium), refreshMs = 8_000,
             fallback = "Kamera teď neposílá obraz (režim Doma?)")
     }
-    if (st.running("media") && st.can(Perm.MODULES)) MediaWidget()
+    if (st.running("media") && st.can(Perm.MODULES)) MediaWidget(actions)
 
     val all = (st.available + st.modules.keys).toSet().filter { it != "tailscale" }
         .sortedWith(compareByDescending<String> { st.running(it) }.thenBy { Pages.moduleTitle(it).lowercase() })
@@ -122,21 +120,18 @@ fun FeedButton(feeding: Boolean, actions: Actions) {
 }
 
 @Composable
-private fun MediaWidget() {
+private fun MediaWidget(actions: Actions) {
     val g = LocalGraph.current
     val nav = LocalNav.current
     val ui by g.media.ui.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
-    val snack = LocalSnackbar.current
     val m = ui.media
     SectionCard("Média", Icons.Default.MusicNote, actions = { TextButton(onClick = { nav("media") }) { Text("Otevřít") } }) {
         NowPlaying(m, compact = true)
         if (m?.controllable == false) Text(if (m.isBluetooth) "Přehrávání ovládej v telefonu." else "Přehrávání ovládej v aplikaci Spotify.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        else Transport(m?.playing == true, onAction = { a -> scope.launch { runCatching { a() }.onFailure { snack.showSnackbar(it.message ?: "Chyba") } } }, stop = m?.spotifyControl != true)
+        else Transport(m?.playing == true, actions::tap, stop = m?.spotifyControl != true)
     }
 }
 
-/** Název, interpret, stav a průběh skladby (sdílí Přehled a Média). */
 /** Panel klimatu: teplota, vlhkost, tlak z čidla BME280 na Pi (jako ve WebUI). */
 @Composable
 private fun ClimateWidget(c: cz.rpicore.app.core.model.Climate) {
@@ -214,6 +209,7 @@ private fun ClimateItem(icon: androidx.compose.ui.graphics.vector.ImageVector, l
     }
 }
 
+/** Název, interpret, stav a průběh skladby (sdílí Přehled a Média). */
 @Composable
 fun NowPlaying(m: cz.rpicore.app.core.model.MediaState?, compact: Boolean, onSeek: ((Double) -> Unit)? = null, onArtClick: ((String) -> Unit)? = null) {
     val state = m?.state ?: "stop"
@@ -231,13 +227,14 @@ fun NowPlaying(m: cz.rpicore.app.core.model.MediaState?, compact: Boolean, onSee
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(if (hasSong) m!!.title else "Nic nehraje", style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+            Text(if (hasSong) raw(m!!.title) else "Nic nehraje", style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(buildString {
-                if (m?.isSpotify == true) append("Spotify Connect" + (m.client?.ifBlank { null }?.let { " ($it)" } ?: "") + " · ")
-                if (m?.isBluetooth == true) append("Bluetooth" + (m.client?.ifBlank { null }?.let { " ($it)" } ?: "") + " · ")
+                val client = m?.client?.ifBlank { null }?.let { " (${raw(it)})" }.orEmpty()
+                if (m?.isSpotify == true) append("Spotify Connect$client · ")
+                if (m?.isBluetooth == true) append("Bluetooth$client · ")
                 append(stateTxt)
-                if (hasSong && m!!.artist.isNotBlank()) append(" · " + m.artist)
+                if (hasSong && m!!.artist.isNotBlank()) append(" · " + raw(m.artist))
                 if (hasSong && m!!.radio) append(" · rádio")
             }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -246,10 +243,19 @@ fun NowPlaying(m: cz.rpicore.app.core.model.MediaState?, compact: Boolean, onSee
     if (hasSong && d != null && d > 0) {
         var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
         LaunchedEffect(m.playing) { while (m.playing) { delay(1000); now = System.currentTimeMillis() } }
-        val e = m.elapsedAt(now) ?: 0.0
         var drag by remember { mutableStateOf<Float?>(null) }
+        // Po puštění posuvníku platí nové místo, dokud ho neukáže i server (nejdéle 5 s).
+        var sought by remember(m.title, m.artist) { mutableStateOf<Pair<Double, Long>?>(null) }
+        fun wanted() = sought?.let { (pos, at) -> (pos + if (m.playing) maxOf(0L, now - at) / 1000.0 else 0.0).coerceAtMost(d) }
+        val server = m.elapsedAt(now) ?: 0.0
+        LaunchedEffect(m.receivedAtMs) { wanted()?.let { if (kotlin.math.abs(server - it) < 3) sought = null } }
+        LaunchedEffect(sought) { if (sought != null) { delay(5_000); sought = null } }
+        val e = wanted() ?: server
         if (onSeek != null) Slider(value = drag ?: (e / d).toFloat().coerceIn(0f, 1f), onValueChange = { drag = it },
-            onValueChangeFinished = { drag?.let { onSeek(it * d) }; drag = null })
+            onValueChangeFinished = {
+                drag?.let { now = System.currentTimeMillis(); sought = it * d to now; onSeek(it * d) }
+                drag = null
+            })
         else LinearProgressIndicator(progress = { (e / d).toFloat().coerceIn(0f, 1f) }, Modifier.fillMaxWidth().padding(top = 8.dp))
         Row { Text(mmss(drag?.let { it * d } ?: e), style = MaterialTheme.typography.labelSmall); Spacer(Modifier.weight(1f)); Text(mmss(d), style = MaterialTheme.typography.labelSmall) }
     }

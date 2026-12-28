@@ -22,6 +22,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.material3.MaterialTheme
 import cz.rpicore.wear.ui.i18n.Text
+import cz.rpicore.app.core.i18n.I18n.raw
 import cz.rpicore.app.core.data.ConnState
 import cz.rpicore.app.core.net.EndpointId
 
@@ -37,7 +38,7 @@ fun HomeScreen(go: (String) -> Unit) {
         item {
             val via = ep.active?.let { if (it == EndpointId.PHONE) "přes telefon" else it.label.lowercase() }
             val txt = when (val c = conn) {
-                ConnState.Online -> "${s?.host?.hostname ?: "Pi"} · $via"
+                ConnState.Online -> "${raw(s?.host?.hostname ?: "Pi")} · $via"
                 is ConnState.Offline -> c.message
                 ConnState.Idle -> if (ep.anyConfigured) "Připojuji…" else "Nastav server v Nastavení"
             }
@@ -54,7 +55,7 @@ fun HomeScreen(go: (String) -> Unit) {
         }
         val m = s?.media
         item {
-            NavButton("Média", Icons.Default.MusicNote, m?.takeIf { it.active }?.let { listOf(it.title, it.artist).filter(String::isNotBlank).joinToString(" – ").ifBlank { null } }) { go("media") }
+            NavButton("Média", Icons.Default.MusicNote, m?.takeIf { it.active }?.let { m -> raw(listOf(m.title, m.artist).filter(String::isNotBlank).joinToString(" – ")).ifEmpty { null } }) { go("media") }
         }
         item {
             val f = s?.feeder

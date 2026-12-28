@@ -52,6 +52,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.source.SilenceMediaSource
 import cz.rpicore.app.*
+import cz.rpicore.app.core.i18n.I18n.raw
 import cz.rpicore.app.core.json.*
 import cz.rpicore.app.core.media.ClipFile
 import cz.rpicore.app.core.model.CamFiles
@@ -68,17 +69,16 @@ import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 private val HM = DateTimeFormatter.ofPattern("H:mm")
 private val HMS = DateTimeFormatter.ofPattern("H:mm:ss")
-private fun Long.local() = java.time.Instant.ofEpochMilli(this).atZone(ZoneId.systemDefault())
+private fun Long.local() = java.time.Instant.ofEpochMilli(this).atZone(cz.rpicore.app.core.model.PiTime.zone)
 private fun dayLabel(d: LocalDate): String {
-    val today = LocalDate.now()
+    val today = cz.rpicore.app.core.model.PiTime.today()
     return when (d) {
         today -> "Dnes"
         today.minusDays(1) -> "Včera"
-        else -> d.format(DateTimeFormatter.ofPattern("EEE d. M.", Locale.forLanguageTag("cs")))
+        else -> d.format(DateTimeFormatter.ofPattern("EEE d. M.", cz.rpicore.app.core.i18n.I18n.locale))
     }
 }
 
@@ -94,7 +94,7 @@ fun RecordingsCard(reloadKey: Int, actions: Actions) {
     val g = LocalGraph.current
     val recs = rememberLoad("recordings", reloadKey) { g.api.files("recordings").obj }
     val snaps = rememberLoad("snapshots", reloadKey) { g.api.files("snapshots").obj }
-    val items = remember(recs.data, snaps.data) {
+    val items = remember(recs.data, snaps.data, cz.rpicore.app.core.model.PiTime.zone) {
         fun list(o: kotlinx.serialization.json.JsonObject?) = o?.get("files").objects().map { f ->
             mapOf("name" to f["name"].str, "path" to f["path"].str, "size" to f["size"].long, "size_str" to f["size_str"].str, "mtime" to f["mtime"].double)
         }
@@ -137,7 +137,7 @@ fun RecordingsCard(reloadKey: Int, actions: Actions) {
         }
         val dayItems = days[day].orEmpty()
         var playhead by remember { mutableStateOf<Long?>(null) }
-        DayTimeline(day ?: LocalDate.now(), dayItems, selected, playhead, zoomReq) { selected = it }
+        DayTimeline(day ?: cz.rpicore.app.core.model.PiTime.today(), dayItems, selected, playhead, zoomReq) { selected = it }
 
         // Přednačíst 2 předchozí a 2 další záznamy (až když je stažený ten vybraný) → plynulé přepínání.
         // Na mobilních datech podle nastavení pod obrazem kamery.
@@ -175,7 +175,7 @@ fun RecordingsCard(reloadKey: Int, actions: Actions) {
                     Text(listOfNotNull(sel.takeIf { it.isVideo }?.let { "${it.durationMs / 1000} s" }, sel.sizeStr.ifBlank { null }).joinToString(" · "),
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                IconButton(onClick = { confirm.ask("Smazat ${sel.name}?") {
+                IconButton(onClick = { confirm.ask("Smazat ${raw(sel.name)}?") {
                     actions.run("del:${sel.path}", "Smazáno", refresh = false, onDone = { selected = null; recs.reload(); snaps.reload() }) {
                         g.api.deleteFile(sel.path)
                         if (sel.isVideo) CamFiles.snapshotFor(sel, dayItems.filter { !it.isVideo })?.let { g.api.deleteFile(it.path) }
@@ -208,7 +208,6 @@ fun RecordingsCard(reloadKey: Int, actions: Actions) {
     confirm.Dialog()
 }
 
-private const val DAY_MS = 86_400_000L
 private const val MIN_VIEW_MS = 2 * 60_000L
 
 /**
@@ -217,8 +216,9 @@ private const val MIN_VIEW_MS = 2 * 60_000L
  */
 @Composable
 private fun DayTimeline(day: LocalDate, items: List<CamItem>, selected: CamItem?, playhead: Long?, zoomReq: Int, onPick: (CamItem) -> Unit) {
-    val zone = ZoneId.systemDefault()
-    val dayStart = remember(day) { day.atStartOfDay(zone).toInstant().toEpochMilli() }
+    val zone = cz.rpicore.app.core.model.PiTime.zone
+    val dayStart = remember(day, zone) { day.atStartOfDay(zone).toInstant().toEpochMilli() }
+    val dayMs = remember(day, zone) { dayLength(day, zone) }
     val primary = MaterialTheme.colorScheme.primary
     val sel = MaterialTheme.colorScheme.tertiary
     val warn = LocalSemantic.current.warn
@@ -228,15 +228,15 @@ private fun DayTimeline(day: LocalDate, items: List<CamItem>, selected: CamItem?
     val nowLine = MaterialTheme.colorScheme.error
     val labelStyle = MaterialTheme.typography.labelSmall.copy(color = label)
     val measurer = rememberTextMeasurer()
-    var viewLen by remember(day) { mutableLongStateOf(DAY_MS) }
-    var viewStart by remember(day) { mutableLongStateOf(dayStart) }
+    var viewLen by remember(dayStart) { mutableLongStateOf(dayMs) }
+    var viewStart by remember(dayStart) { mutableLongStateOf(dayStart) }
     fun setView(start: Long, len: Long) {
-        val l = len.coerceIn(MIN_VIEW_MS, DAY_MS)
-        viewLen = l; viewStart = start.coerceIn(dayStart, dayStart + DAY_MS - l)
+        val l = len.coerceIn(MIN_VIEW_MS, dayMs)
+        viewLen = l; viewStart = start.coerceIn(dayStart, dayStart + dayMs - l)
     }
     /** Tlačítka: přiblížit/oddálit s [t] uprostřed výřezu. */
     fun zoomCentered(t: Long, factor: Float) {
-        val l = (viewLen / factor).toLong().coerceIn(MIN_VIEW_MS, DAY_MS)
+        val l = (viewLen / factor).toLong().coerceIn(MIN_VIEW_MS, dayMs)
         setView(t - l / 2, l)
     }
     fun center() = selected?.let { (it.startMs + it.endMs) / 2 } ?: playhead ?: (viewStart + viewLen / 2)
@@ -246,22 +246,22 @@ private fun DayTimeline(day: LocalDate, items: List<CamItem>, selected: CamItem?
     // Vybraný záznam / přehrávání mimo výřez → posunout.
     LaunchedEffect(selected) {
         val s0 = selected ?: return@LaunchedEffect
-        if (viewLen < DAY_MS && (s0.startMs < viewStart || s0.startMs > viewStart + viewLen)) setView(s0.startMs - viewLen / 3, viewLen)
+        if (viewLen < dayMs && (s0.startMs < viewStart || s0.startMs > viewStart + viewLen)) setView(s0.startMs - viewLen / 3, viewLen)
     }
     // Přehrávání právě přejelo pravý okraj → posunout dál (ručně odsunutý výřez nechat být).
     LaunchedEffect(playhead) {
         val p = playhead ?: return@LaunchedEffect
         val end = viewStart + viewLen
-        if (viewLen < DAY_MS && p > end && p - end < maxOf(viewLen / 20, 3_000L)) setView(p - viewLen / 5, viewLen)
+        if (viewLen < dayMs && p > end && p - end < maxOf(viewLen / 20, 3_000L)) setView(p - viewLen / 5, viewLen)
     }
 
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(if (viewLen >= DAY_MS) "Celý den · přibliž roztažením prstů"
+        Text(if (viewLen >= dayMs) "Celý den · přibliž roztažením prstů"
             else "${viewStart.local().format(HM)} – ${(viewStart + viewLen).local().format(HM)} · ${fmtSpan(viewLen)}",
             style = MaterialTheme.typography.labelSmall, color = label, modifier = Modifier.weight(1f))
-        IconButton(onClick = { zoomCentered(center(), 1 / 4f) }, enabled = viewLen < DAY_MS) { Icon(Icons.Default.ZoomOut, "Oddálit") }
+        IconButton(onClick = { zoomCentered(center(), 1 / 4f) }, enabled = viewLen < dayMs) { Icon(Icons.Default.ZoomOut, "Oddálit") }
         IconButton(onClick = { zoomCentered(center(), 4f) }, enabled = viewLen > MIN_VIEW_MS) { Icon(Icons.Default.ZoomIn, "Přiblížit") }
-        IconButton(onClick = { setView(dayStart, DAY_MS) }, enabled = viewLen < DAY_MS) { Icon(Icons.Default.ZoomOutMap, "Celý den") }
+        IconButton(onClick = { setView(dayStart, dayMs) }, enabled = viewLen < dayMs) { Icon(Icons.Default.ZoomOutMap, "Celý den") }
     }
     Canvas(Modifier.fillMaxWidth().height(80.dp)
         .pointerInput(dayStart) {
@@ -276,7 +276,7 @@ private fun DayTimeline(day: LocalDate, items: List<CamItem>, selected: CamItem?
                     if (mode == 0) {
                         acc += ev.calculatePan()
                         if (acc.getDistance() > viewConfiguration.touchSlop)
-                            mode = if (kotlin.math.abs(acc.x) > kotlin.math.abs(acc.y) && viewLen < DAY_MS) 1 else -1
+                            mode = if (kotlin.math.abs(acc.x) > kotlin.math.abs(acc.y) && viewLen < dayMs) 1 else -1
                     }
                     if (mode > 0) {
                         val w = size.width.toFloat()
@@ -284,7 +284,7 @@ private fun DayTimeline(day: LocalDate, items: List<CamItem>, selected: CamItem?
                         val z = if (mode == 2) ev.calculateZoom() else 1f
                         val pan = ev.calculatePan().x
                         val tAt = viewStart + (c / w * viewLen).toLong()
-                        val l = (viewLen / z).toLong().coerceIn(MIN_VIEW_MS, DAY_MS)
+                        val l = (viewLen / z).toLong().coerceIn(MIN_VIEW_MS, dayMs)
                         setView(tAt - (c / w * l).toLong() - (pan / w * l).toLong(), l)
                         ev.changes.forEach { if (it.positionChanged()) it.consume() }
                     }
@@ -308,17 +308,12 @@ private fun DayTimeline(day: LocalDate, items: List<CamItem>, selected: CamItem?
         // značky času: krok podle přiblížení (popisky aspoň ~44 dp od sebe)
         val minGap = 44.dp.toPx()
         val stepMin = listOf(1, 2, 5, 10, 15, 30, 60, 120, 180, 360).firstOrNull { it * 60_000f / viewLen * size.width >= minGap } ?: 360
-        val stepMs = stepMin * 60_000L
-        var t = dayStart + ((viewStart - dayStart) / stepMs) * stepMs
-        while (t <= vEnd) {
-            if (t >= viewStart) {
-                val tx = x(t)
-                drawLine(tick, Offset(tx, barTop + barH), Offset(tx, barTop + barH + 5.dp.toPx()), 1.dp.toPx())
-                val txt = t.local().let { if (stepMin >= 60) "${it.hour}" else it.format(HM) }
-                val lay = measurer.measure(txt, labelStyle)
-                if (tx + 2.dp.toPx() + lay.size.width <= size.width) drawText(lay, topLeft = Offset(tx + 2.dp.toPx(), barTop + barH + 20.dp.toPx()))
-            }
-            t += stepMs
+        dayTicks(day, zone, stepMin, viewStart, vEnd).forEach { t ->
+            val tx = x(t)
+            drawLine(tick, Offset(tx, barTop + barH), Offset(tx, barTop + barH + 5.dp.toPx()), 1.dp.toPx())
+            val txt = t.local().let { if (stepMin >= 60) "${it.hour}" else it.format(HM) }
+            val lay = measurer.measure(txt, labelStyle)
+            if (tx + 2.dp.toPx() + lay.size.width <= size.width) drawText(lay, topLeft = Offset(tx + 2.dp.toPx(), barTop + barH + 20.dp.toPx()))
         }
         val minW = 3.dp.toPx()
         items.filter { it.isVideo && it.endMs >= viewStart && it.startMs <= vEnd }.forEach { r ->
@@ -332,6 +327,19 @@ private fun DayTimeline(day: LocalDate, items: List<CamItem>, selected: CamItem?
         if (now in viewStart..vEnd) drawLine(nowLine, Offset(x(now), barTop - 4.dp.toPx()), Offset(x(now), barTop + barH + 4.dp.toPx()), 2.dp.toPx())
         playhead?.let { p -> if (p in viewStart..vEnd) drawLine(Color.White, Offset(x(p), barTop - 4.dp.toPx()), Offset(x(p), barTop + barH + 4.dp.toPx()), 2.dp.toPx()) }
     }
+}
+
+/** Délka dne v ms – v den změny času 23 nebo 25 hodin. */
+internal fun dayLength(day: LocalDate, zone: java.time.ZoneId): Long =
+    java.time.Duration.between(day.atStartOfDay(zone), day.plusDays(1).atStartOfDay(zone)).toMillis()
+
+/** Značky na ose dne po [stepMin] minutách mezi [from] a [to]; po hodinách vždy v celou hodinu na hodinách. */
+internal fun dayTicks(day: LocalDate, zone: java.time.ZoneId, stepMin: Int, from: Long, to: Long): List<Long> {
+    val start = day.atStartOfDay(zone).toInstant().toEpochMilli()
+    val all = if (stepMin >= 60) (0 until 24 step stepMin / 60).asSequence().map { day.atTime(it, 0).atZone(zone).toInstant().toEpochMilli() } +
+            (start + dayLength(day, zone))
+        else generateSequence(start + (from - start) / (stepMin * 60_000L) * (stepMin * 60_000L)) { it + stepMin * 60_000L }.takeWhile { it <= to }
+    return all.filter { it in from..to }.distinct().toList()
 }
 
 private fun fmtSpan(ms: Long): String = when {

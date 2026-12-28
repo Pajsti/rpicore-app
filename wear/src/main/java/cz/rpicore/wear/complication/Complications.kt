@@ -45,7 +45,7 @@ class ClimateComplicationService : SuspendingComplicationDataSourceService() {
 class FeedComplicationService : SuspendingComplicationDataSourceService() {
     override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? {
         val f = Glance.status(WatchApp.graph)?.feeder ?: return NoDataComplicationData()
-        val txt = if (f.feeding) "krmí" else f.nextFeed?.let { it.take(19).substringAfter('T').substringAfter(' ').take(5).trimStart('0') } ?: "ručně"
+        val txt = if (f.feeding) "krmí" else f.nextFeed?.let { it.take(19).substringAfter('T').substringAfter(' ').take(5).removePrefix("0") } ?: "ručně"
         val long = if (f.feeding) "Krmí se…" else f.nextFeed?.let { "Krmení " + fmtWhen(it) } ?: "Krmení jen ručně"
         return build(request.complicationType, txt, long)
     }

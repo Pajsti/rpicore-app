@@ -17,6 +17,7 @@ import cz.rpicore.app.core.json.*
 import cz.rpicore.app.core.model.FeedRecord
 import cz.rpicore.app.core.model.FeederState
 import cz.rpicore.app.core.model.Perm
+import cz.rpicore.app.core.model.PiTime
 import cz.rpicore.app.ui.*
 import cz.rpicore.app.ui.components.*
 import cz.rpicore.app.ui.theme.LocalSemantic
@@ -52,7 +53,7 @@ fun FeederScreen() {
         }
         KeyValue("Další krmení", st.nextFeed?.let { fmtWhen(it) } ?: "jen ruční")
         st.cycleDay?.let { d -> KeyValue("Cyklus", "den ${d + 1} z ${st.cycleDays.size} · dnes " + if (st.todayTimes.isNotEmpty()) "${st.todayTimes.size}×" else "bez krmení") }
-        KeyValue("Naposledy", st.lastFeed?.let { fmtWhen(it.ts) + " · " + it.source } ?: "—")
+        KeyValue("Naposledy", st.lastFeed?.let { fmtWhen(it.ts) + " · " + if (it.result == "ok") it.source else it.result } ?: "—")
         KeyValue("Délka krmení", st.durationS?.let { fmt(it, 1, " s") } ?: "—")
         st.now?.let { KeyValue("Čas RPi", it.drop(11).take(5)) }
         if (st.feeding) {
@@ -140,7 +141,12 @@ private fun ScheduleCard(st: FeederState?, cfg: kotlinx.serialization.json.JsonO
             val t = times.toList(); val dd = days.map { it.toList() }
             actions.run("sched", "Plán uložen") {
                 if (running) g.api.setSchedule(t, enabled, mode, dd, restart).also { restart = false }
-                else g.api.setConfig("fishfeeder", mapOf("feed_times" to t, "schedule_enabled" to enabled, "schedule_mode" to mode, "cycle_days" to dd))
+                else {
+                    // Krmítko neběží: „dnešek jako den 1“ se zapíše rovnou do jeho nastavení.
+                    val start = if (restart && mode == "cycle") mapOf("cycle_start" to PiTime.today().toString()) else emptyMap()
+                    g.api.setConfig("fishfeeder", mapOf("feed_times" to t, "schedule_enabled" to enabled, "schedule_mode" to mode, "cycle_days" to dd) + start)
+                    restart = false
+                }
             }
         }) { Text("Uložit plán") }
     }

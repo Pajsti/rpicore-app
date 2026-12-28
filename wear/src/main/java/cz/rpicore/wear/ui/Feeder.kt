@@ -49,7 +49,8 @@ fun FeederScreen() {
             SwitchButton(checked = f.scheduleEnabled, modifier = Modifier.fillMaxWidth(), enabled = !actions.isBusy("sched"),
                 onCheckedChange = { on ->
                     actions.run("sched", if (on) "Plán zapnut" else "Plán vypnut", onDone = { g.server.refreshSoon() }) {
-                        g.api.setSchedule(f.feedTimes, on, f.scheduleMode, f.cycleDays, false)
+                        // Kdo cyklus nikdy nenastavil, nemá v něm žádný den a server by plán odmítl.
+                        g.api.setSchedule(f.feedTimes, on, f.scheduleMode, f.cycleDays.ifEmpty { listOf(f.feedTimes) }, false)
                     }
                 },
                 label = { Text("Automatický plán") },

@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cz.rpicore.app.core.i18n.I18n.raw
 import cz.rpicore.app.core.json.*
 import cz.rpicore.app.core.model.Perm
 import cz.rpicore.app.core.net.EndpointId
@@ -101,11 +102,11 @@ fun WebPage(url: String, errorTitle: String, errorHint: String) {
     val host = remember(url) { android.net.Uri.parse(url).host }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(url, Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            Text(raw(url), Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             SmallIconButton(Icons.Default.Refresh, "Načíst znovu", { error = null; web?.reload() })
         }
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-        error?.let { Note("$errorTitle: $it. $errorHint", NoteKind.ERR, Modifier.padding(12.dp)) }
+        error?.let { Note("$errorTitle: ${raw(it)}. $errorHint", NoteKind.ERR, Modifier.padding(12.dp)) }
         key(url) {
             AndroidView(factory = { ctx ->
                 WebView(ctx).apply {
@@ -147,7 +148,7 @@ fun SystemScreen() {
     val st = s ?: run { Loading(); return }
     var out by remember { mutableStateOf<Pair<String, String>?>(null) }
     SectionCard("Informace", Icons.Default.Dns) {
-        KeyValue("Hostname", st.host.hostname.ifBlank { "—" }); KeyValue("IP", st.host.ip.ifBlank { "—" }, mono = true)
+        KeyValue("Hostname", raw(st.host.hostname.ifBlank { "—" })); KeyValue("IP", st.host.ip.ifBlank { "—" }, mono = true)
         KeyValue("Běží", dur(st.host.uptimeS)); KeyValue("Čas RPi", st.host.time.ifBlank { "—" })
         KeyValue("Teplota", fmt(st.stats.cpuTemp, 1, " °C")); KeyValue("RAM", "${st.stats.ramUsedMb?.toInt() ?: 0} / ${st.stats.ramTotalMb?.toInt() ?: 0} MB")
         KeyValue("Tvoje IP", st.clientIp, mono = true)
@@ -155,24 +156,22 @@ fun SystemScreen() {
             g.api.shell("uptime; echo; df -h / /mnt/* 2>/dev/null; echo; free -h; echo; vcgencmd get_throttled 2>/dev/null; cat /proc/device-tree/model 2>/dev/null; echo; uname -a") } }) {
             Icon(Icons.Default.Search, null); cz.rpicore.app.ui.components.Gap(); Text("Podrobnosti") }
     }
-    if (st.can(Perm.MODULES)) SectionCard("Ovládání", Icons.Default.PowerSettingsNew) {
+    if (st.can(Perm.CONSOLE)) SectionCard("Ovládání", Icons.Default.PowerSettingsNew) {
         ListRow("Restart RPIcore", "Restartuje službu – appka se po chvíli sama připojí", Icons.Default.RestartAlt, onClick = {
             confirm.ask("Restartovat RPIcore?", "Všechny moduly se na chvíli zastaví (krmení, nahrávání, hudba).") { actions.run("srv", "Restartuji…") { g.api.server("restart") } } })
         ListRow("Zastavit RPIcore", "systemd ho do 10 s znovu spustí", Icons.Default.Stop, iconTint = MaterialTheme.colorScheme.error, onClick = {
             confirm.ask("Zastavit RPIcore?") { actions.run("srv", "Zastavuji…") { g.api.server("shutdown") } } })
-        if (st.can(Perm.CONSOLE)) {
-            ListRow("Restart RPi", "systemctl reboot", Icons.Default.RestartAlt, onClick = {
-                confirm.ask("Restartovat Raspberry Pi?", "RPi bude asi minutu nedostupné.") { actions.run("pi", "RPi se restartuje…") { runCatching { g.api.shell("systemctl reboot", 15_000) } } } })
-            ListRow("Vypnout RPi", "systemctl poweroff – zapnout půjde jen fyzicky", Icons.Default.PowerSettingsNew, iconTint = MaterialTheme.colorScheme.error, onClick = {
-                confirm.ask("Vypnout Raspberry Pi?", "Zapnout ho půjde jen fyzicky (odpojením napájení).") { actions.run("pi", "RPi se vypíná…") { runCatching { g.api.shell("systemctl poweroff", 15_000) } } } })
-        }
+        ListRow("Restart RPi", "systemctl reboot", Icons.Default.RestartAlt, onClick = {
+            confirm.ask("Restartovat Raspberry Pi?", "RPi bude asi minutu nedostupné.") { actions.run("pi", "RPi se restartuje…") { runCatching { g.api.shell("systemctl reboot", 15_000) } } } })
+        ListRow("Vypnout RPi", "systemctl poweroff – zapnout půjde jen fyzicky", Icons.Default.PowerSettingsNew, iconTint = MaterialTheme.colorScheme.error, onClick = {
+            confirm.ask("Vypnout Raspberry Pi?", "Zapnout ho půjde jen fyzicky (odpojením napájení).") { actions.run("pi", "RPi se vypíná…") { runCatching { g.api.shell("systemctl poweroff", 15_000) } } } })
     }
     if (st.can(Perm.CONFIG)) PasswordCard(actions)
     if (st.can(Perm.CONSOLE)) FanCard(actions)
     if (st.can(Perm.CONSOLE)) UsbCard(actions, confirm) { out = it }
     if (st.can(Perm.CONSOLE)) MytailCard(actions, confirm) { out = it }
     confirm.Dialog()
-    out?.let { (t, x) -> OutputDialog(t, x, { out = null }) }
+    out?.let { (t, x) -> OutputDialog(t, raw(x), { out = null }) }
 }
 
 @Composable
@@ -208,7 +207,7 @@ private fun PasswordCard(actions: Actions) {
                 }
             }) { Text("Změnit heslo") }
             if (gate && own) OutlinedButton(enabled = !actions.isBusy("pw"), onClick = { change("") }) { Text("Stejné jako RPIcore") }
-            else OutlinedButton(onClick = { actions.run("portal", refresh = false, onDone = { r -> actions.toast((r as? JsonObject)?.get("path").str?.let { "Portál zapsán: $it" } ?: "Hotovo") }) { g.api.portalUpdate() } }) {
+            else OutlinedButton(onClick = { actions.run("portal", refresh = false, onDone = { r -> actions.toast((r as? JsonObject)?.get("path").str?.let { "Portál zapsán: ${raw(it)}" } ?: "Hotovo") }) { g.api.portalUpdate() } }) {
                 Text("Přegenerovat portál") }
         }
     }
@@ -225,9 +224,9 @@ private fun FanCard(actions: Actions) {
         ToggleRow("Ventilátor", ok && Regex("""\b(on|manual)\b""", RegexOption.IGNORE_CASE).containsMatchIn(txt), { on ->
             actions.run("fan", "Ventilátor " + if (on) "zapnut" else "vypnut", refresh = false, onDone = { fan.reload() }) {
                 val r = g.api.shell("rpifan ${if (on) "on" else "off"} 2>&1", 20_000)
-                if (r["exit_code"].int != 0) throw IllegalStateException("Chyba: " + r["stdout"].str.orEmpty())
+                if (r["exit_code"].int != 0) throw IllegalStateException("Chyba: " + raw(r["stdout"].str))
             }
-        }, subtitle = if (fan.loading) "…" else if (ok) txt.take(80) else "rpifan nenalezen", enabled = ok && !actions.isBusy("fan"))
+        }, subtitle = if (fan.loading) "…" else if (ok) raw(txt.take(80)) else "rpifan nenalezen", enabled = ok && !actions.isBusy("fan"))
     }
 }
 
@@ -245,7 +244,7 @@ private fun UsbCard(actions: Actions, confirm: ConfirmState, showOutput: (Pair<S
             state == "ok" -> Note("DAC je připojený a funguje.", NoteKind.OK)
             state == "card_missing" -> Note("DAC je na USB, ale chybí zvuková karta – oprav tlačítkem níže (bez restartu).", NoteKind.WARN)
             state == "no_device" -> Note("Na USB není žádný DAC. Vytáhni konektor a zasuň ho jedním pevným pohybem. Když to nepomůže, port oživí jen restart RPi.", NoteKind.ERR)
-            else -> Note(text.lines().lastOrNull { it.isNotBlank() } ?: "Neznámý stav", NoteKind.WARN)
+            else -> Note(text.lines().lastOrNull { it.isNotBlank() }?.let { raw(it) } ?: "Neznámý stav", NoteKind.WARN)
         }
         Buttons {
             OutlinedButton(enabled = !usb.loading, onClick = { usb.reload() }) { Icon(Icons.Default.Refresh, null); cz.rpicore.app.ui.components.Gap(); Text("Zkontrolovat") }
@@ -297,8 +296,8 @@ internal object Mytail {
 private fun MytailCard(actions: Actions, confirm: ConfirmState, showOutput: (Pair<String, String>) -> Unit) {
     val g = LocalGraph.current
     val res = rememberLoad("mytail") { g.api.shell("mytail status 2>&1", 30_000) }
-    val raw = res.data?.get("stdout").str.orEmpty()
-    val state = if (res.data?.get("exit_code").int == 0) Mytail.parse(raw) else null
+    val txt = res.data?.get("stdout").str.orEmpty()
+    val state = if (res.data?.get("exit_code").int == 0) Mytail.parse(txt) else null
     val busy = actions.isBusy("mytail")
     SectionCard("Tailscale (mytail)", Icons.Default.VpnLock) {
         Note(when {
@@ -311,14 +310,14 @@ private fun MytailCard(actions: Actions, confirm: ConfirmState, showOutput: (Pai
                 val go = {
                     actions.run("mytail", item.title + if (on) " zapnut" else " vypnut", refresh = false, onDone = { res.reload() }) {
                         val r = g.api.shell("mytail ${item.key} ${if (on) "on" else "off"} 2>&1", 60_000)
-                        if (r["exit_code"].int != 0) throw IllegalStateException("Chyba: " + r["stdout"].str.orEmpty())
+                        if (r["exit_code"].int != 0) throw IllegalStateException("Chyba: " + raw(r["stdout"].str))
                     }
                 }
                 val w = Mytail.warning(item.key, on)
                 if (w != null) confirm.ask((if (on) "Zapnout " else "Vypnout ") + item.title + "?", w) { go() } else go()
             }, subtitle = item.desc, enabled = state != null && !busy && !res.loading)
         }
-        OutlinedButton(onClick = { showOutput("Tailscale (mytail)" to raw.ifBlank { "—" }) }, enabled = raw.isNotBlank()) {
+        OutlinedButton(onClick = { showOutput("Tailscale (mytail)" to txt) }, enabled = txt.isNotBlank()) {
             Icon(Icons.Default.Search, null); cz.rpicore.app.ui.components.Gap(); Text("Podrobný stav") }
     }
 }
@@ -338,13 +337,16 @@ fun AclScreen() {
     val meta = d["meta"].obj
     val all = d["all_perms"].strings().ifEmpty { Perm.ALL }
     val label = { p: String -> Perm.LABELS[p] ?: p }
-    fun post(op: String, body: Map<String, Any?>, msg: String = "Uloženo") = actions.run("acl:$op", msg, onDone = { acl.reload() }) { g.api.aclPost(op, body) }
+    // Oprávnění se ukládají hned po klepnutí. Rychle za sebou platí poslední stav; když uložit nejde, vrátí se ten ze serveru.
+    fun save(op: String, body: Map<String, Any?>) =
+        actions.latest("acl:$op:${body["ip"]}", body, "Uloženo", refresh = true, onDone = { acl.refresh() }, onFail = { acl.revert() }) { g.api.aclPost(op, it) }
+    fun post(op: String, body: Map<String, Any?>, msg: String) = actions.run("acl:$op", msg, onDone = { acl.reload() }) { g.api.aclPost(op, body) }
 
-    key(acl.reloadKey) {
+    key(acl.version) {
         var mode by remember { mutableStateOf(meta?.get("mode").str ?: "acl") }
         var defRole by remember { mutableStateOf(meta?.get("default_role").str ?: "default") }
         val defPerms = remember { meta?.get("default_perms").strings().orEmpty().toMutableStateList() }
-        fun saveMeta() = post("meta", mapOf("mode" to mode, "default_role" to defRole, "default_perms" to defPerms.toList()))
+        fun saveMeta() = save("meta", mapOf("mode" to mode, "default_role" to defRole, "default_perms" to defPerms.toList()))
 
         if (mode == "acl" && d["has_admin"].bool == false) Note("Zatím není žádná admin IP – dokud ji nenastavíš, má každý přihlášený plný přístup. Nastav níže své zařízení (označené „ty“) jako Admin.", NoteKind.WARN)
         SectionCard("Režim přístupu", Icons.Default.Lock) {
@@ -366,8 +368,8 @@ fun AclScreen() {
         SectionCard("Zařízení podle IP", Icons.Default.People) {
             val entries = d["entries"].objects()
             if (entries.isEmpty()) Empty("Zatím žádné IP")
-            entries.forEach { e -> AclEntry(e, all, label, e["ip"].str == s?.clientIp, { body -> post("set", body) }, { lbl -> post("label", mapOf("ip" to e["ip"].str, "label" to lbl), "Popis uložen") },
-                { confirm.ask("Smazat záznam ${e["ip"].str}?") { post("delete", mapOf("ip" to e["ip"].str), "Smazáno") } }) }
+            entries.forEach { e -> AclEntry(e, all, label, e["ip"].str == s?.clientIp, { body -> save("set", body) }, { lbl -> post("label", mapOf("ip" to e["ip"].str, "label" to lbl), "Popis uložen") },
+                { confirm.ask("Smazat záznam ${raw(e["ip"].str)}?") { post("delete", mapOf("ip" to e["ip"].str), "Smazáno") } }) }
         }
     }
     confirm.Dialog()
@@ -394,9 +396,9 @@ private fun AclEntry(e: JsonObject, all: List<String>, label: (String) -> String
             Icon(if (me) Icons.Default.Star else Icons.Default.Public, null, tint = if (me) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) { if (saved.isBlank()) Mono(ip) else androidx.compose.material3.Text(saved, style = MaterialTheme.typography.bodyLarge)
+                Row(verticalAlignment = Alignment.CenterVertically) { if (saved.isBlank()) Mono(raw(ip)) else androidx.compose.material3.Text(saved, style = MaterialTheme.typography.bodyLarge)
                     if (me) { Spacer(Modifier.width(6.dp)); Badge("ty") } }
-                if (saved.isNotBlank()) Mono(ip)
+                if (saved.isNotBlank()) Mono(raw(ip))
                 Text("${e["last_seen"].str.orEmpty().replace('T', ' ').take(16)} · ${e["count"].int ?: 0}×", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Badge(when (role) { "admin" -> "Admin"; "custom" -> "Vlastní"; else -> "Výchozí" }, if (role == "admin") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
@@ -426,6 +428,6 @@ fun GenericModuleScreen(name: String) {
     if (s?.can(Perm.CONFIG) != true) return
     val cfg = rememberLoad(name) { g.api.config(name) }
     SectionCard("Konfigurace", Icons.Default.Tune) {
-        cfg.data?.let { Mono(it.resultText()) } ?: cfg.error?.let { ErrorCard(it) { cfg.reload() } } ?: Loading()
+        cfg.data?.let { Mono(raw(it.resultText())) } ?: cfg.error?.let { ErrorCard(it) { cfg.reload() } } ?: Loading()
     }
 }

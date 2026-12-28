@@ -2,6 +2,8 @@ package cz.rpicore.app.service.media
 
 import android.content.ComponentName
 import android.content.Context
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.MoreExecutors
@@ -194,18 +196,27 @@ class MediaHub(private val ctx: Context, val g: AppGraph) {
     private fun manageSession(m: MediaState?, enabled: Boolean, graceMin: Int) {
         val active = enabled && m != null && m.active
         ensureBtPolling(active)
-        if (active && m!!.playing) { cancelRelease(); connect() }
-        else if (active) { // pauza → session zůstává po dobu grace
-            connect()
-            if (releaseJob == null) { releaseShort = false; releaseJob = g.scope.launch { delay(graceMin * 60_000L); disconnect() } }
-        } else if (controller != null || connecting || RpicoreMediaService.instance != null) {
+        val running = controller != null || connecting || RpicoreMediaService.instance != null
+        if (active && m!!.playing) { graceOver = false; cancelRelease(); connect() }
+        else if (active) { // pauza → session zůstává po dobu grace, pak se schová až do dalšího přehrávání
+            if (releaseShort) cancelRelease()
+            val show = !graceOver && appVisible()   // pauzu starší než tenhle proces ukázat jen v otevřené aplikaci
+            if (show) connect()
+            if (releaseJob == null && (show || running))
+                releaseJob = g.scope.launch { delay(graceMin * 60_000L); graceOver = true; disconnect() }
+        } else {
+            graceOver = false
             // i služba spuštěná systémem / hodinkami (ne přes connect()) musí při neaktivní session skončit
-            if (releaseJob == null || !releaseShort) {
+            if (running && (releaseJob == null || !releaseShort)) {
                 cancelRelease(); releaseShort = true
                 releaseJob = g.scope.launch { delay(if (enabled) 3_000 else 0); disconnect() }
             }
         }
     }
+
+    /** Pozastavený přehrávač se už po nastavené době schoval. */
+    @Volatile private var graceOver = false
+    private fun appVisible() = ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
 
     private var releaseShort = false
     private fun cancelRelease() { releaseJob?.cancel(); releaseJob = null; releaseShort = false }

@@ -10,7 +10,8 @@ import java.util.concurrent.ConcurrentHashMap
  * Display-time translation Czech → English. The UI is written in Czech; when [lang] is "en", every
  * text shown goes through [tr], which uses the same dictionary as the WebUI (`i18n/en.json`):
  * whole-text match first, then a few number patterns, then known phrases inside the text.
- * Program logic never sees translated strings.
+ * Program logic never sees translated strings. Data inside a text (a song title, a file name…) is marked
+ * with [raw] and stays as it is.
  */
 object I18n {
     /** "cs" or "en". */
@@ -54,8 +55,19 @@ object I18n {
     )
     private val cache = ConcurrentHashMap<String, String>()
 
+    /** Marks data in a text for [tr]: "Smazat ${raw(name)}?". Only for texts that are shown through [tr]. */
+    fun raw(s: String?): String = if (s.isNullOrEmpty()) "" else "$OPEN${plain(s)}$CLOSE"
+
+    /** The text without the marks of [raw]. */
+    fun plain(s: String): String = if (s.indexOf(OPEN) < 0) s else s.filter { it != OPEN && it != CLOSE }
+
+    // Private use characters: they don't occur in real texts and are neither letters nor digits.
+    private const val OPEN = '\uE000'
+    private const val CLOSE = '\uE001'
+    private val rawRe = Regex("$OPEN([^$CLOSE]*)$CLOSE")
+
     private fun matchCase(src: String, t: String): String {
-        if (t.isEmpty() || src.isEmpty()) return t
+        if (t.isEmpty() || src.isEmpty() || src[0] == OPEN) return t
         val up = src[0].isUpperCase()
         return when {
             up && t[0].isLowerCase() -> t.replaceFirstChar { it.uppercaseChar() }
@@ -69,13 +81,22 @@ object I18n {
             val m = re.matchEntire(core) ?: continue
             val parts = v.split("{}")
             return buildString {
-                parts.forEachIndexed { i, p -> append(p); m.groupValues.getOrNull(i + 1)?.let { if (i < parts.size - 1) append(tr(it)) } }
+                parts.forEachIndexed { i, p -> append(p); m.groupValues.getOrNull(i + 1)?.let { if (i < parts.size - 1) append(translate(it)) } }
             }
         }
         return null
     }
 
     fun tr(s: String): String {
+        if (s.indexOf(OPEN) < 0) return translate(s)
+        if (!isEnglish) return plain(s)
+        // The text is translated with numbers in place of the data, then the data goes back.
+        val data = ArrayList<String>()
+        val numbered = rawRe.replace(s) { m -> data.add(m.groupValues[1]); "$OPEN${data.size - 1}$CLOSE" }
+        return plain(rawRe.replace(translate(numbered)) { m -> m.groupValues[1].toIntOrNull()?.let(data::getOrNull).orEmpty() })
+    }
+
+    private fun translate(s: String): String {
         if (!isEnglish || s.isBlank() || s.none { it.isLetter() }) return s
         cache[s]?.let { return it }
         val core = s.trim()

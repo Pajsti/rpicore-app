@@ -109,14 +109,12 @@ fun LivePreview(modifier: Modifier, contentScale: ContentScale = ContentScale.Cr
                 if (!viaPhone && streamFails < 2) {
                     onState("živě")
                     try {
-                        withContext(Dispatchers.IO) {
-                            g.client.openStream("/rpicore/videostream/mjpeg?t=${System.currentTimeMillis()}", readTimeoutMs = 15_000).use { r ->
-                                var last = 0L
-                                readJpegFrames(r.body.byteStream()) { b ->
-                                    // max ~6 snímků/s – hodinky víc nepotřebují
-                                    val now = System.currentTimeMillis()
-                                    if (now - last >= 160) { last = now; decodeSmall(b)?.let { img = it; err = null; streamFails = 0 } }
-                                }
+                        g.client.stream("/rpicore/videostream/mjpeg?t=${System.currentTimeMillis()}", readTimeoutMs = 15_000) { r ->
+                            var last = 0L
+                            readJpegFrames(r.body.byteStream()) { b ->
+                                // max ~6 snímků/s – hodinky víc nepotřebují
+                                val now = System.currentTimeMillis()
+                                if (now - last >= 160) { last = now; decodeSmall(b)?.let { img = it; err = null; streamFails = 0 } }
                             }
                         }
                     } catch (e: CancellationException) { throw e } catch (e: Exception) { streamFails++ }
@@ -202,7 +200,7 @@ fun MotionScreen(go: (String) -> Unit) {
     }
 }
 
-fun fmtEpochMs(ms: Long): String = fmtWhen(java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault()).toLocalDateTime().toString())
+fun fmtEpochMs(ms: Long): String = fmtWhen(java.time.Instant.ofEpochMilli(ms).atZone(cz.rpicore.app.core.model.PiTime.zone).toLocalDateTime().toString())
 
 /** Přehrání klipu pohybu (MJPEG v MKV, bez zvuku). Přes telefon jen snímek – klip má jednotky MB. */
 @Composable

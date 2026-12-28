@@ -24,6 +24,16 @@ class I18nTest {
         assertEquals("trespass coat", I18n.tr("trespass coat"))
     }
 
+    @Test fun dataInTextsIsNotTranslated() {
+        val text = "V aplikaci Spotify se objeví jako „${I18n.raw("Kamera")}“."
+        assertEquals("V aplikaci Spotify se objeví jako „Kamera“.", I18n.tr(text))
+        I18n.lang = "en"
+        assertEquals("It shows up in the Spotify app as “Kamera”.", I18n.tr(text))
+        assertEquals("Kamera", I18n.tr(I18n.raw("Kamera")))
+        assertEquals("Hudba $1 – Krmítko · Feed now", I18n.tr("${I18n.raw("Hudba $1")} – ${I18n.raw("Krmítko")} · Nakrmit teď"))
+        assertEquals("Kamera", I18n.tr(I18n.raw(I18n.raw("Kamera"))))
+    }
+
     @Test fun englishSentencesAreNotHalfTranslated() {
         I18n.lang = "en"
         assertEquals("Motion – at most 1 notification per 60 s (more are merged)", I18n.tr("Pohyb – nejvýš 1 oznámení za 60 s (další se sloučí)"))

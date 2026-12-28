@@ -25,6 +25,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.material3.SwitchButton
 import cz.rpicore.wear.ui.i18n.Text
 import androidx.wear.input.RemoteInputIntentHelper
+import cz.rpicore.app.core.i18n.I18n.raw
 import cz.rpicore.app.core.data.EndpointMode
 import cz.rpicore.app.core.net.AuthState
 import cz.rpicore.app.core.net.CleartextPolicy
@@ -84,8 +85,8 @@ fun SettingsScreen() {
                 actions.run("sync", "Převzato") { g.syncFromPhone()?.let { throw IllegalStateException(it) } }
             }
         }
-        item { ActionButton("Lokální adresa", Icons.Default.Router, secondary = health(EndpointId.LOCAL) + "\n" + set.localUrl.substringAfter("://")) { ask("local", "Lokální adresa (http://192.168.…:8888)") } }
-        item { ActionButton("Tailscale", Icons.Default.Cloud, secondary = health(EndpointId.TAILSCALE) + "\n" + set.tailscaleUrl.substringAfter("://")) { ask("ts", "Adresa Tailscale") } }
+        item { ActionButton("Lokální adresa", Icons.Default.Router, secondary = health(EndpointId.LOCAL) + "\n" + raw(set.localUrl.substringAfter("://"))) { ask("local", "Lokální adresa (http://192.168.…:8888)") } }
+        item { ActionButton("Tailscale", Icons.Default.Cloud, secondary = health(EndpointId.TAILSCALE) + "\n" + raw(set.tailscaleUrl.substringAfter("://"))) { ask("ts", "Adresa Tailscale") } }
         item { ActionButton("Přes telefon", Icons.Default.Smartphone, secondary = health(EndpointId.PHONE)) { g.endpoints.recheckNow() } }
         item {
             SwitchButton(checked = set.endpointMode == EndpointMode.AUTO, modifier = Modifier.fillMaxWidth(),
@@ -103,7 +104,7 @@ fun SettingsScreen() {
             }
             ActionButton("Heslo", Icons.Default.Key, secondary = st) { ask("pw", "Heslo k RPIcore") }
         }
-        item { ActionButton("WLED", Icons.Default.Lightbulb, secondary = set.wledUrl) { ask("wled", "Adresa WLED") } }
+        item { ActionButton("WLED", Icons.Default.Lightbulb, secondary = raw(set.wledUrl)) { ask("wled", "Adresa WLED") } }
         item {
             val cur = when (set.language) { "cs" -> "Čeština"; "en" -> "English"; else -> "Podle systému" }
             ActionButton("Jazyk / Language", Icons.Default.Language, secondary = cur) {

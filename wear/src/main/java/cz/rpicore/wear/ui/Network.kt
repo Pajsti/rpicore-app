@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.material3.SwitchButton
 import cz.rpicore.wear.ui.i18n.Text
+import cz.rpicore.app.core.i18n.I18n.raw
 import cz.rpicore.app.core.json.bool
 import cz.rpicore.app.core.json.double
 import cz.rpicore.app.core.json.get
@@ -78,7 +79,7 @@ fun NetworkScreen() {
             else -> wol.data.forEach { d ->
                 val mac = d["mac"].str.orEmpty()
                 item {
-                    ActionButton(d["name"].str?.ifBlank { null } ?: "Bez názvu", Icons.Default.Computer, enabled = !actions.isBusy("wol:$mac"), secondary = mac) {
+                    ActionButton(raw(d["name"].str).ifBlank { "Bez názvu" }, Icons.Default.Computer, enabled = !actions.isBusy("wol:$mac"), secondary = raw(mac)) {
                         actions.run("wol:$mac", "Probouzím") { g.api.wolWake(mac, d["broadcast"].str ?: "255.255.255.255") }
                     }
                 }
@@ -89,7 +90,7 @@ fun NetworkScreen() {
             item { Header("Pi-hole") }
             ph.data?.let { p ->
                 val st = p["stats"]
-                item { InfoRow("Zablokováno", "%.1f %%".format(st["ads_percent"].double ?: 0.0)) }
+                item { InfoRow("Zablokováno", "${fmt1(st["ads_percent"].double ?: 0.0)} %") }
                 item { InfoRow("FTL", if (p["ftl_active"].bool == true) "běží" else "stojí") }
             } ?: item { if (ph.error != null) ErrorBox(ph.error) { ph.reload() } else Spinner() }
             item {

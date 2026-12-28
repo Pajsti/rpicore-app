@@ -49,7 +49,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.io.InputStream
-import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import kotlin.coroutines.coroutineContext
@@ -73,7 +72,7 @@ private val DHM = DateTimeFormatter.ofPattern("d. M. H:mm")
 fun fmtWhen(iso: String?): String {
     if (iso.isNullOrBlank()) return "—"
     val t = runCatching { LocalDateTime.parse(iso.take(19).replace(' ', 'T')) }.getOrNull() ?: return iso
-    val today = LocalDate.now()
+    val today = cz.rpicore.app.core.model.PiTime.today()
     return when (t.toLocalDate()) {
         today -> "dnes " + t.format(HM)
         today.plusDays(1) -> "zítra " + t.format(HM)
@@ -83,7 +82,7 @@ fun fmtWhen(iso: String?): String {
 }
 
 fun fmtEpoch(sec: Long?): String = sec?.let {
-    java.time.Instant.ofEpochSecond(it).atZone(java.time.ZoneId.systemDefault()).toLocalDateTime().format(DHM)
+    java.time.Instant.ofEpochSecond(it).atZone(cz.rpicore.app.core.model.PiTime.zone).toLocalDateTime().format(DHM)
 } ?: "—"
 
 // ---------- obrázky se session cookie
@@ -101,6 +100,7 @@ fun ServerImage(path: String, modifier: Modifier = Modifier, refreshMs: Long = 0
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(path, refreshMs) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            if (refreshMs <= 0 && img != null) return@repeatOnLifecycle     // návrat do aplikace: obrázek už tu je
             while (true) {
                 val sep = if ('?' in path) '&' else '?'
                 val b = runCatching { g.client.bytes("$path${sep}t=${System.currentTimeMillis()}") }.getOrNull()
@@ -149,12 +149,9 @@ fun MjpegView(path: String, modifier: Modifier = Modifier, active: Boolean = tru
         if (run) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (isActive) {
                 try {
-                    withContext(Dispatchers.IO) {
-                        g.client.openStream("$path${if ('?' in path) '&' else '?'}t=${System.currentTimeMillis()}", readTimeoutMs = 15_000).use { r ->
-                            val input = r.body.byteStream()
-                            readJpegFrames(input) { bytes ->
-                                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { img = it.asImageBitmap(); if (err != null) { err = null; onError(null) } }
-                            }
+                    g.client.stream("$path${if ('?' in path) '&' else '?'}t=${System.currentTimeMillis()}", readTimeoutMs = 15_000) { r ->
+                        readJpegFrames(r.body.byteStream()) { bytes ->
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { img = it.asImageBitmap(); if (err != null) { err = null; onError(null) } }
                         }
                     }
                 } catch (e: kotlinx.coroutines.CancellationException) { throw e

@@ -38,7 +38,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) pending.value = intent?.getStringExtra(EXTRA_SCREEN)
+        if (savedInstanceState == null) pending.value = screen(intent)
         setContent {
             val s = WatchApp.graph.settings.flow.collectAsState().value
             val lang = cz.rpicore.app.core.i18n.I18n.resolve(s.language)
@@ -49,10 +49,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        pending.value = intent.getStringExtra(EXTRA_SCREEN)
+        pending.value = screen(intent)
     }
 
-    companion object { const val EXTRA_SCREEN = "screen" }
+    /** Okno smí otevřít i jiná aplikace; s neznámým názvem se ukáže úvodní stránka. */
+    private fun screen(i: Intent?) = runCatching { i?.getStringExtra(EXTRA_SCREEN) }.getOrNull()?.takeIf { it in SCREENS }
+
+    companion object {
+        const val EXTRA_SCREEN = "screen"
+        /** Co otevírají dlaždice a komplikace. */
+        val SCREENS = setOf("home", "climate", "feeder", "media", "wled")
+    }
 }
 
 @Composable

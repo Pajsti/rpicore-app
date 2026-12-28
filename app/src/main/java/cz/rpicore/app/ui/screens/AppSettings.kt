@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cz.rpicore.app.BuildConfig
+import cz.rpicore.app.core.i18n.I18n.raw
 import cz.rpicore.app.core.data.AppSettings
 import cz.rpicore.app.core.data.ThemeMode
 import cz.rpicore.app.core.data.VolumeTarget
@@ -203,14 +204,19 @@ fun AboutScreen() {
     val sem = LocalSemantic.current
     SectionCard("rpicore pro Android", Icons.Default.Info) {
         KeyValue("Verze", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
-        KeyValue("Server", s?.host?.hostname ?: "—")
+        KeyValue("Server", raw(s?.host?.hostname).ifEmpty { "—" })
         KeyValue("Moduly na serveru", s?.let { "${it.modules.size} načtených / ${it.available.size} dostupných" } ?: "—")
     }
     SectionCard("Volitelné funkce serveru", Icons.Default.Extension) {
         val cover = g.media.coverSupported
         ListRow("Obaly alb z MPD", when (cover) { true -> "podporováno"; false -> "server nepodporuje – zobrazuje se ikona"; null -> "neověřeno" }, Icons.Default.Album,
             iconTint = if (cover == true) sem.ok else sem.muted)
-        ListRow("Okamžité události", "Bez rozšíření serveru appka zjišťuje změny dotazováním stavu.", Icons.Default.Bolt, iconTint = sem.muted)
+        val push by EventService.push.collectAsStateWithLifecycle()
+        ListRow("Okamžité události", when (push) {
+            true -> "podporováno – server je posílá hned"
+            false -> "Bez rozšíření serveru appka zjišťuje změny dotazováním stavu."
+            null -> "neověřeno – okamžitá upozornění jsou vypnutá nebo server neodpovídá"
+        }, Icons.Default.Bolt, iconTint = if (push == true) sem.ok else sem.muted)
         Note("Obojí umí doplnit rozšíření serveru rpicore; aplikace ho pozná sama.")
     }
     SectionCard("Soukromí", Icons.Default.Lock) {
@@ -229,7 +235,7 @@ fun EventsScreen() {
     val confirm = rememberConfirm()
     val sem = LocalSemantic.current
     val nav = LocalNav.current
-    val df = remember { java.text.SimpleDateFormat("d. M. H:mm:ss", java.util.Locale.forLanguageTag("cs")) }
+    val df = remember { java.time.format.DateTimeFormatter.ofPattern("d. M. H:mm:ss") }
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (!st.notificationsEnabled) Note("Oznámení jsou vypnutá – události se zaznamenávají jen když běží sledování.", NoteKind.INFO,
             action = { TextButton(onClick = { nav("settings/notifications") }) { Text("Zapnout") } })
@@ -241,7 +247,7 @@ fun EventsScreen() {
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             items(events.sortedByDescending { it.tsMs }, key = { it.key + it.tsMs }) { e ->
                 val cat = Category.byId(e.category)
-                ListRow(e.title, listOfNotNull(df.format(java.util.Date(e.tsMs)), e.text.takeIf { it.isNotBlank() },
+                ListRow(e.title, listOfNotNull(java.time.Instant.ofEpochMilli(e.tsMs).atZone(cz.rpicore.app.core.model.PiTime.zone).format(df), e.text.takeIf { it.isNotBlank() },
                     if (!e.shown) "neoznámeno" + (e.reason?.let { " ($it)" } ?: "") else null).joinToString(" · "),
                     when (cat) { Category.MOTION, Category.CLIP, Category.CAMERA_MODE -> Icons.Default.Videocam; Category.FEEDER -> cz.rpicore.app.ui.components.RpIcons.Fish
                         Category.MODULE_ERROR, Category.LOAD -> Icons.Default.Warning; Category.SERVER, Category.ENDPOINT -> Icons.Default.Dns; else -> Icons.Default.Notifications },

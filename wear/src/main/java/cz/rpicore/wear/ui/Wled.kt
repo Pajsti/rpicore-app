@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,6 +31,7 @@ import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.Slider
 import androidx.wear.compose.material3.SwitchButton
 import cz.rpicore.wear.ui.i18n.Text
+import cz.rpicore.app.core.i18n.I18n.raw
 import cz.rpicore.app.core.json.bool
 import cz.rpicore.app.core.json.get
 import cz.rpicore.app.core.json.int
@@ -50,11 +52,17 @@ fun WledScreen() {
         }.sortedBy { it.first }
     }
     val state = si.data?.get("state").obj
-    var bri by remember(state) { mutableStateOf(state?.get("bri").int ?: 128) }
+    var bri by remember { mutableStateOf(128) }
+    fun fromStrip() { state?.get("bri").int?.let { bri = it } }
+    // Dokud je další změna na cestě, neskákat zpátky na to, co pásek hlásil před ní.
+    LaunchedEffect(state) { if (!actions.isBusy("bri")) fromStrip() }
+    /** Jas a barva: rychlá klepnutí za sebou se sloučí, platí poslední. */
+    fun adjust(key: String, body: JsonObject, onFail: () -> Unit = {}) =
+        actions.latest(key, body, onDone = { si.reload() }, onFail = onFail) { g.wled.post("/json/state", it) }
     fun send(key: String, body: JsonObject, ok: String? = null) =
         actions.run(key, ok, onDone = { si.reload() }) { g.wled.post("/json/state", body) }
     ListScreen {
-        item { Header(si.data?.get("info")?.get("name").str ?: "WLED") }
+        item { Header(si.data?.get("info")?.get("name").str?.let { raw(it) } ?: "WLED") }
         when {
             si.data == null && si.error != null -> { item { ErrorBox(si.error) { si.reload() } }; return@ListScreen }
             si.data == null -> { item { Spinner() }; return@ListScreen }
@@ -66,7 +74,7 @@ fun WledScreen() {
         }
         item {
             // 8 kroků po 32; posílá se po každé změně (WLED je rychlý a hodnota je absolutní).
-            Slider(value = bri, onValueChange = { v -> bri = v.coerceIn(1, 255); send("bri", jsonObjectOf("bri" to bri, "on" to true)) },
+            Slider(value = bri, onValueChange = { v -> bri = v.coerceIn(1, 255); adjust("bri", jsonObjectOf("bri" to bri, "on" to true), ::fromStrip) },
                 valueProgression = IntProgression.fromClosedRange(1, 255, 32),
                 decreaseIcon = { Icon(Icons.Default.Remove, "Méně") }, increaseIcon = { Icon(Icons.Default.Add, "Více") })
         }
@@ -81,14 +89,14 @@ fun WledScreen() {
                         Box(Modifier.size(40.dp).clip(CircleShape).background(Color(rgb[0], rgb[1], rgb[2]))
                             .border(if (sel) 3.dp else 1.dp, if (sel) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.3f), CircleShape)
                             .semantics { contentDescription = name }
-                            .clickable { send("col", colorBody(rgb)) })
+                            .clickable { adjust("col", colorBody(rgb)) })
                     }
                 }
             }
         }
         item {
             var hue by remember { mutableStateOf(0) }
-            Slider(value = hue, onValueChange = { h -> hue = h; send("col", colorBody(hsv(h))) },
+            Slider(value = hue, onValueChange = { h -> hue = h; adjust("col", colorBody(hsv(h))) },
                 valueProgression = IntProgression.fromClosedRange(0, 345, 15),
                 decreaseIcon = { Icon(Icons.Default.Remove, "Odstín zpět") }, increaseIcon = { Icon(Icons.Default.Add, "Odstín dál") })
         }
@@ -96,7 +104,7 @@ fun WledScreen() {
         val cur = state?.get("ps").int
         if (presets.data.orEmpty().isNotEmpty()) item { Header("Předvolby") }
         presets.data.orEmpty().forEach { (id, name) ->
-            item { ActionButton(name, Icons.Default.AutoAwesome, primary = id == cur) { send("ps", jsonObjectOf("ps" to id, "on" to true), name) } }
+            item { ActionButton(raw(name), Icons.Default.AutoAwesome, primary = id == cur) { send("ps", jsonObjectOf("ps" to id, "on" to true), raw(name)) } }
         }
     }
 }

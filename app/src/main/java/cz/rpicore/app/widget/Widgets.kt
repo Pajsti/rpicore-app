@@ -2,9 +2,13 @@ package cz.rpicore.app.widget
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.BitmapFactory
+import android.graphics.Bitmap
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
@@ -47,37 +51,66 @@ import androidx.glance.unit.ColorProvider
 import cz.rpicore.app.MainActivity
 import cz.rpicore.app.R
 import cz.rpicore.app.RpicoreApp
+import cz.rpicore.app.core.i18n.I18n
+import cz.rpicore.app.core.i18n.I18n.raw
 import cz.rpicore.app.core.json.bool
 import cz.rpicore.app.core.json.get
 import cz.rpicore.app.core.json.int
 import cz.rpicore.app.core.json.jsonObjectOf
 import cz.rpicore.app.core.model.Status
 import cz.rpicore.app.core.net.CleartextPolicy
+import cz.rpicore.app.ui.components.Covers
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonElement
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import java.time.LocalDate
+import java.time.Instant
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 // ------------------------------------------------------------------ data a pomocníci
 
-/** Stav pro widgety: čerstvý (max 10 s), jinak poslední známý. */
+/** Poslední známý stav serveru a kdy přišel; [fresh] = false, když se teď spojit nepodařilo. */
+internal data class Shown(val status: Status?, val atMs: Long, val fresh: Boolean)
+
+/**
+ * Co widgety ukazují. Drží se to tady, ne v `provideGlance`: Glance nechává widget po překreslení ještě asi 45 s
+ * naživu a `provideGlance` přitom znovu nezavolá, takže by další klepnutí nic nezměnilo.
+ */
 internal object WidgetData {
-    suspend fun status(): Status? {
+    val server = MutableStateFlow(Shown(null, 0, true))
+    val wled = MutableStateFlow<JsonElement?>(null)
+
+    /** Načte stav serveru, pokud se tak nestalo právě teď (widgetů může být víc najednou). */
+    suspend fun load(force: Boolean = false, timeoutMs: Long = 10_000) {
+        if (!force && server.value.fresh && System.currentTimeMillis() - server.value.atMs < 5_000) return
         val g = RpicoreApp.graph
-        return withTimeoutOrNull(10_000) { runCatching { g.server.refresh() }.getOrNull() } ?: g.server.status.value
+        val s = withTimeoutOrNull(timeoutMs) { g.server.refresh() }
+        server.update { old ->
+            if (s != null) Shown(s, System.currentTimeMillis(), true) else old.copy(status = old.status ?: g.server.status.value, fresh = false)
+        }
+    }
+
+    suspend fun loadWled() { wled.value = wled("GET", "/json/state") }
+
+    /** Obal skladby z RPIcore, zmenšený, ať se vejde do limitu pro widgety. */
+    suspend fun cover(file: String): Bitmap? = Covers.load(RpicoreApp.graph.client, file, 200)?.asAndroidBitmap()?.let { b ->
+        val m = maxOf(b.width, b.height)
+        if (m <= 400) b else Bitmap.createScaledBitmap(b, b.width * 200 / m, b.height * 200 / m, true)
     }
 
     private var lastPush = 0L
 
-    /** Appka má nová data → překreslit widgety (nejvýš jednou za 30 s). */
+    /** Appka má nová data → překreslit widgety (nejvýš jednou za 30 s; právě překreslené se změní samy). */
     suspend fun push(ctx: Context) {
         val now = System.currentTimeMillis()
+        server.value = Shown(RpicoreApp.graph.server.status.value ?: return, now, true)
         if (now - lastPush < 30_000) return
         lastPush = now
         updateAll(ctx)
@@ -92,7 +125,7 @@ internal object WidgetData {
 
     private val http by lazy {
         cz.rpicore.app.core.net.Http10.client().newBuilder().connectTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(5, java.util.concurrent.TimeUnit.SECONDS).build()
+            .readTimeout(4, java.util.concurrent.TimeUnit.SECONDS).callTimeout(4, java.util.concurrent.TimeUnit.SECONDS).build()
     }
 
     /** WLED JSON API (adresa z nastavení appky, jen lokální síť). */
@@ -112,13 +145,13 @@ internal fun whenStr(iso: String?): String {
     if (iso.isNullOrBlank()) return "–"
     val t = runCatching { LocalDateTime.parse(iso.take(19).replace(' ', 'T')) }.getOrNull() ?: return iso
     return when (t.toLocalDate()) {
-        LocalDate.now() -> "dnes " + t.format(HM)
-        LocalDate.now().plusDays(1) -> "zítra " + t.format(HM)
-        LocalDate.now().minusDays(1) -> "včera " + t.format(HM)
+        cz.rpicore.app.core.model.PiTime.today() -> "dnes " + t.format(HM)
+        cz.rpicore.app.core.model.PiTime.today().plusDays(1) -> "zítra " + t.format(HM)
+        cz.rpicore.app.core.model.PiTime.today().minusDays(1) -> "včera " + t.format(HM)
         else -> t.format(DateTimeFormatter.ofPattern("d. M. H:mm"))
     }
 }
-internal fun f1(v: Double?) = v?.let { String.format(java.util.Locale.ROOT, "%.1f", it).replace('.', ',') } ?: "–"
+internal fun f1(v: Double?) = v?.let { String.format(I18n.locale, "%.1f", it) } ?: "–"
 internal fun f0(v: Double?) = v?.let { Math.round(it).toString() } ?: "–"
 
 internal fun openApp(ctx: Context, route: String) = actionStartActivity(
@@ -135,7 +168,7 @@ private fun Card(onClick: androidx.glance.action.Action, content: @Composable Co
 /** Glance text in the app language (see [cz.rpicore.app.core.i18n.I18n]). */
 @Composable
 private fun Text(text: String, modifier: GlanceModifier = GlanceModifier, style: TextStyle = TextStyle(), maxLines: Int = Int.MAX_VALUE) =
-    GlanceText(cz.rpicore.app.core.i18n.I18n.tr(text), modifier, style, maxLines)
+    GlanceText(I18n.tr(text), modifier, style, maxLines)
 
 @Composable
 private fun Title(t: String) = Text(t, style = TextStyle(color = GlanceTheme.colors.primary, fontSize = 13.sp, fontWeight = FontWeight.Medium), maxLines = 1)
@@ -151,7 +184,7 @@ private fun IconBtn(res: Int, desc: String, action: androidx.glance.action.Actio
     Box(GlanceModifier.size(size.dp).cornerRadius((size / 2).dp)
         .background(if (primary) GlanceTheme.colors.primary else GlanceTheme.colors.secondaryContainer).clickable(action),
         contentAlignment = Alignment.Center) {
-        Image(ImageProvider(res), desc, GlanceModifier.size((size * 0.55f).dp),
+        Image(ImageProvider(res), I18n.tr(desc), GlanceModifier.size((size * 0.55f).dp),
             colorFilter = androidx.glance.ColorFilter.tint(if (primary) GlanceTheme.colors.onPrimary else GlanceTheme.colors.onSecondaryContainer))
     }
 }
@@ -161,25 +194,31 @@ private fun Offline(ctx: Context, title: String) = Card(openApp(ctx, "overview")
     Title(title); Small("Server nedostupný – klepni pro otevření")
 }
 
+/** Poznámka místo méně důležitého řádku, když widget ukazuje starší stav; jinak null. */
+private fun Shown.oldNote(): String? = if (fresh) null
+    else "Bez spojení" + if (atMs > 0) " · stav z " + Instant.ofEpochMilli(atMs).atZone(ZoneId.systemDefault()).format(HM) else ""
+
 // ------------------------------------------------------------------ Klima
 
 class ClimateWidget : GlanceAppWidget() {
     override val sizeMode = SizeMode.Exact
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val s = WidgetData.status()
-        provideContent { GlanceTheme { ClimateContent(context, s) } }
+        WidgetData.load()
+        provideContent { GlanceTheme { ClimateContent(context, WidgetData.server.collectAsState().value) } }
     }
 }
 
 @Composable
-private fun ClimateContent(ctx: Context, s: Status?) {
-    val c = s?.climate?.takeIf { it.hasData } ?: return Offline(ctx, "Klima")
+private fun ClimateContent(ctx: Context, s: Shown) {
+    val c = s.status?.climate?.takeIf { it.hasData } ?: return Offline(ctx, "Klima")
     val wide = LocalSize.current.width >= 180.dp
     Card(openApp(ctx, "overview")) {
         Title("Doma")
         Big("${f1(c.temperature)} °C", if (wide) 34 else 28)
         Small(listOfNotNull(c.humidity?.let { "${f0(it)} %" }, c.pressureSea?.let { "${f0(it)} hPa" }).joinToString(" · "))
-        if (wide && c.tempMin != null && c.tempMax != null) Small("dnes ${f1(c.tempMin)} – ${f1(c.tempMax)} °C")
+        s.oldNote()?.let { Small(it); return@Card }
+        val h = c.spanH ?: 0.0
+        if (wide && h >= 1 && c.tempMin != null && c.tempMax != null) Small("${h.toInt()} h: ${f1(c.tempMin)} – ${f1(c.tempMax)} °C")
     }
 }
 
@@ -188,25 +227,22 @@ private fun ClimateContent(ctx: Context, s: Status?) {
 class MediaWidget : GlanceAppWidget() {
     override val sizeMode = SizeMode.Exact
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val s = WidgetData.status()
-        val m = s?.media
-        // Obal alba (RPIcore) – malý, ať se vejde do limitu RemoteViews.
-        val cover = m?.file?.takeIf { !m.radio && !m.isExternal }?.let { f ->
-            runCatching { RpicoreApp.graph.client.bytes("/api/media/cover?file=" + java.net.URLEncoder.encode(f, "UTF-8")) }.getOrNull()
-                ?.let { b ->
-                    val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeByteArray(b, 0, b.size, o)
-                    var sm = 1; while (maxOf(o.outWidth, o.outHeight) / (sm * 2) >= 200) sm *= 2
-                    BitmapFactory.decodeByteArray(b, 0, b.size, BitmapFactory.Options().apply { inSampleSize = sm })
-                }
+        WidgetData.load()
+        fun file(s: Shown) = s.status?.media?.let { m -> m.file?.takeIf { !m.radio && !m.isExternal } }
+        val first = file(WidgetData.server.value)?.let { it to WidgetData.cover(it) }
+        provideContent {
+            val s = WidgetData.server.collectAsState().value
+            val f = file(s)
+            // Obal patří ke skladbě: při další se načte znovu a do té doby se neukazuje ten starý.
+            val cover by produceState(first, f) { if (f != null && value?.first != f) value = f to WidgetData.cover(f) }
+            GlanceTheme { MediaContent(context, s, cover?.takeIf { it.first == f }?.second) }
         }
-        provideContent { GlanceTheme { MediaContent(context, s, cover) } }
     }
 }
 
 @Composable
-private fun MediaContent(ctx: Context, s: Status?, cover: android.graphics.Bitmap?) {
-    val m = s?.media ?: return Offline(ctx, "Média")
+private fun MediaContent(ctx: Context, s: Shown, cover: Bitmap?) {
+    val m = s.status?.media ?: return Offline(ctx, "Média")
     val wide = LocalSize.current.width >= 220.dp
     Card(openApp(ctx, "media")) {
         Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -215,9 +251,9 @@ private fun MediaContent(ctx: Context, s: Status?, cover: android.graphics.Bitma
                 Spacer(GlanceModifier.width(10.dp))
             }
             Column(GlanceModifier.defaultWeight()) {
-                Text(m.title.ifBlank { if (m.active) "Bez názvu" else "Nic nehraje" },
+                Text(raw(m.title).ifBlank { if (m.active) "Bez názvu" else "Nic nehraje" },
                     style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 16.sp, fontWeight = FontWeight.Bold), maxLines = 1)
-                Small(listOfNotNull(m.artist.ifBlank { null }, if (m.radio) "rádio" else null, m.volume?.takeIf { it >= 0 }?.let { "$it %" }).joinToString(" · "))
+                Small(s.oldNote() ?: listOfNotNull(raw(m.artist).ifBlank { null }, if (m.radio) "rádio" else null, m.volume?.takeIf { it >= 0 }?.let { "$it %" }).joinToString(" · "))
             }
         }
         Spacer(GlanceModifier.height(8.dp))
@@ -232,18 +268,23 @@ private fun MediaContent(ctx: Context, s: Status?, cover: android.graphics.Bitma
     }
 }
 
+// Na klepnutí čeká systém nejvýš 10 s, pak aplikaci ohlásí jako zaseknutou. Proto má každý krok svůj limit.
+
 class MediaAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         val g = RpicoreApp.graph
-        runCatching {
-            if (g.server.status.value == null) g.server.refresh()
-            when (parameters[KEY]) {
-                "pp" -> g.media.playPause()
-                "next" -> g.media.next()
-                "prev" -> g.media.prev()
+        withTimeoutOrNull(5_000) {
+            runCatching {
+                if (g.server.status.value == null) g.server.refresh()
+                when (parameters[KEY]) {
+                    "pp" -> g.media.playPause()
+                    "next" -> g.media.next()
+                    "prev" -> g.media.prev()
+                }
+                kotlinx.coroutines.delay(500)
             }
         }
-        kotlinx.coroutines.delay(500)
+        WidgetData.load(force = true, timeoutMs = 3_000)
         MediaWidget().update(context, glanceId)
     }
 }
@@ -253,14 +294,14 @@ class MediaAction : ActionCallback {
 class FeederWidget : GlanceAppWidget() {
     override val sizeMode = SizeMode.Exact
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val s = WidgetData.status()
-        provideContent { GlanceTheme { FeederContent(context, s) } }
+        WidgetData.load()
+        provideContent { GlanceTheme { FeederContent(context, WidgetData.server.collectAsState().value) } }
     }
 }
 
 @Composable
-private fun FeederContent(ctx: Context, s: Status?) {
-    val f = s?.feeder ?: return Offline(ctx, "Krmítko")
+private fun FeederContent(ctx: Context, s: Shown) {
+    val f = s.status?.feeder ?: return Offline(ctx, "Krmítko")
     // Krmení jen v appce s potvrzením – widget by šel omylem zmáčknout.
     Card(openApp(ctx, "feeder")) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -270,7 +311,7 @@ private fun FeederContent(ctx: Context, s: Status?) {
         }
         if (f.feeding) Big("Krmí se… ${f.progress.first}/${f.progress.second}", 20)
         else Big(f.nextFeed?.let { whenStr(it) } ?: "jen ručně", 22)
-        Small("naposledy " + (f.lastFeed?.let { whenStr(it.ts) + if (it.result != "ok") " ✗" else "" } ?: "–") +
+        Small(s.oldNote() ?: "naposledy " + (f.lastFeed?.let { whenStr(it.ts) + if (it.result != "ok") " ✗" else "" } ?: "–") +
             if (!f.scheduleEnabled) " · plán vypnutý" else "")
     }
 }
@@ -280,8 +321,8 @@ private fun FeederContent(ctx: Context, s: Status?) {
 class WledWidget : GlanceAppWidget() {
     override val sizeMode = SizeMode.Exact
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val st = WidgetData.wled("GET", "/json/state")
-        provideContent { GlanceTheme { WledContent(context, st) } }
+        WidgetData.loadWled()
+        provideContent { GlanceTheme { WledContent(context, WidgetData.wled.collectAsState().value) } }
     }
 }
 
@@ -326,7 +367,7 @@ class WledAction : ActionCallback {
             a.startsWith("c:") -> jsonObjectOf("on" to true, "seg" to listOf(mapOf("col" to listOf(a.removePrefix("c:").split(',').map { it.toInt() }), "fx" to 0)))
             else -> return
         }
-        WidgetData.wled("POST", "/json/state", body)
+        if (WidgetData.wled("POST", "/json/state", body) != null) WidgetData.loadWled() else WidgetData.wled.value = null
         WledWidget().update(context, glanceId)
     }
 }
@@ -336,32 +377,33 @@ class WledAction : ActionCallback {
 class OverviewWidget : GlanceAppWidget() {
     override val sizeMode = SizeMode.Exact
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val s = WidgetData.status()
-        provideContent { GlanceTheme { OverviewContent(context, s) } }
+        WidgetData.load()
+        provideContent { GlanceTheme { OverviewContent(context, WidgetData.server.collectAsState().value) } }
     }
 }
 
 @Composable
-private fun OverviewContent(ctx: Context, s: Status?) {
-    if (s == null) return Offline(ctx, "RPIcore")
+private fun OverviewContent(ctx: Context, shown: Shown) {
+    val s = shown.status ?: return Offline(ctx, "RPIcore")
     Card(openApp(ctx, "overview")) {
         Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Title("RPIcore · ${s.host.hostname}")
+            Title("RPIcore · ${raw(s.host.hostname)}")
             Spacer(GlanceModifier.defaultWeight())
-            Image(ImageProvider(R.drawable.wg_refresh), "Obnovit", GlanceModifier.size(20.dp).clickable(actionRunCallback<RefreshAction>()),
+            Image(ImageProvider(R.drawable.wg_refresh), I18n.tr("Obnovit"), GlanceModifier.size(20.dp).clickable(actionRunCallback<RefreshAction>()),
                 colorFilter = androidx.glance.ColorFilter.tint(GlanceTheme.colors.onSurfaceVariant))
         }
         s.climate?.takeIf { it.hasData }?.let { c ->
             Big("${f1(c.temperature)} °C" + (c.humidity?.let { " · ${f0(it)} %" } ?: ""), 24)
         }
         s.feeder?.let { f -> Small(if (f.feeding) "Krmí se…" else "Krmení " + (f.nextFeed?.let { whenStr(it) } ?: "jen ručně")) }
-        s.media?.takeIf { it.active }?.let { m -> Small((if (m.playing) "▶ " else "❚❚ ") + listOf(m.title, m.artist).filter(String::isNotBlank).joinToString(" – ")) }
-        Small("CPU ${f0(s.stats.cpuPercent)} % · ${f0(s.stats.cpuTemp)} °C · RAM ${f0(s.stats.ramPercent)} %")
+        s.media?.takeIf { it.active }?.let { m -> Small((if (m.playing) "▶ " else "❚❚ ") + raw(listOf(m.title, m.artist).filter(String::isNotBlank).joinToString(" – "))) }
+        Small(shown.oldNote() ?: "CPU ${f0(s.stats.cpuPercent)} % · ${f0(s.stats.cpuTemp)} °C · RAM ${f0(s.stats.ramPercent)} %")
     }
 }
 
 class RefreshAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        WidgetData.load(force = true, timeoutMs = 6_000)
         WidgetData.updateAll(context)
     }
 }

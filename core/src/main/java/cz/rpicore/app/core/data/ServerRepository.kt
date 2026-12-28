@@ -97,6 +97,7 @@ class ServerRepository(private val client: RpiClient, private val scope: Corouti
     private suspend fun fetch(): Status? = try {
         val s = Status.parse(client.get("/api/status"))
         val prev = _status.value
+        s.host.zone?.let { cz.rpicore.app.core.model.PiTime.zone = it }
         _status.value = s
         _conn.value = ConnState.Online
         failures = 0
