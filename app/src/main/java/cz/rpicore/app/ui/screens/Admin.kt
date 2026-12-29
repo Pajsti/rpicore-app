@@ -14,6 +14,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import cz.rpicore.app.ui.i18n.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -103,8 +104,12 @@ fun WebPage(url: String, errorTitle: String, errorHint: String) {
     var shown by remember(url) { mutableStateOf(false) }        // until the first page comes the view draws only black
     BackHandler(canBack) { web?.goBack() }
     val host = remember(url) { android.net.Uri.parse(url).host }
+    val refreshes = LocalRefresh.current
+    val before = remember { refreshes }
+    LaunchedEffect(refreshes) { if (refreshes != before) { error = null; web?.reload() } }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Telefon na šířku: místo patří stránce, znovu ji načte „Obnovit“ v horní liště.
+        if (LocalConfiguration.current.screenHeightDp >= 480) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(raw(url), Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             SmallIconButton(Icons.Default.Refresh, "Načíst znovu", { error = null; web?.reload() })
         }

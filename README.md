@@ -5,8 +5,8 @@ a home server for the Raspberry Pi (fish feeder, camera with motion clips, music
 climate sensor, Pi-hole, Samba, Tailscale, GPIO automation).
 
 > The phone and watch apps are available in **Czech and English**: choose in the app's settings under
-> **Jazyk / Language** (the default follows the system language). Home-screen widgets, watch tiles and
-> complications are in Czech only. The guides explain every screen:
+> **Jazyk / Language** (the default follows the system language). Widgets, watch tiles and
+> complications use the same language. The guides explain every screen:
 > [docs/user-guide.en.md](docs/user-guide.en.md) (English), [docs/user-guide.md](docs/user-guide.md) (česky).
 
 ## What it does

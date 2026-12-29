@@ -102,6 +102,7 @@ fun SmartHomeScreen() = ConfigModulePage("smarthome") { cfg, running, actions, r
         Choice("Podmínka", listOf(">", "<", ">=", "<=", "==", "!=", "contains").map { it to it }, ro) { ro = it }
         Field("Hodnota", rv, { rv = it }, placeholder = "25")
         Field("Akce", ra, { ra = it }, placeholder = "ha:light/turn_on/light.obyvak", mono = true, hint = "ha:domain/service/entity · event:název · shell:uptime")
+        Text("Akce se spustí jednou, když podmínka začne platit. Znovu až potom, co platit přestane a zase začne.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Button(onClick = { if (!running) actions.toast("Nejdřív spusť modul") else actions.run("shadd", "Pravidlo přidáno", onDone = { rules.reload(); rn = ""; re = ""; rv = ""; ra = "" }) {
             g.api.call("smarthome", "add_rule", rn, re, ro, rv, ra, cls = UNSAFE_) } }) { Icon(Icons.Default.Add, null); cz.rpicore.app.ui.components.Gap(); Text("Přidat pravidlo") }
     }

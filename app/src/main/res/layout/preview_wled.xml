@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" style="@style/WgCard">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical">
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+            <TextView style="@style/WgText.Title" android:text="@string/wg_strip" />
+            <TextView style="@style/WgText" android:text="@string/wg_strip_on" />
+        </LinearLayout>
+        <ImageView style="@style/WgButton" android:src="@drawable/wg_minus" android:layout_width="34dp" android:layout_height="34dp" android:padding="8dp" android:layout_marginStart="3dp" android:layout_marginEnd="3dp" android:contentDescription="@null" />
+        <ImageView style="@style/WgButton.Main" android:src="@drawable/wg_power" android:layout_width="44dp" android:layout_height="44dp" android:padding="10dp" android:layout_marginStart="3dp" android:layout_marginEnd="3dp" android:contentDescription="@null" />
+        <ImageView style="@style/WgButton" android:src="@drawable/wg_plus" android:layout_width="34dp" android:layout_height="34dp" android:padding="8dp" android:layout_marginStart="3dp" android:layout_marginEnd="3dp" android:contentDescription="@null" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:gravity="center">
+        <ImageView android:layout_width="28dp" android:layout_height="28dp" android:layout_marginStart="4dp" android:layout_marginEnd="4dp" android:src="@drawable/wg_dot" android:tint="#FFAA5A" android:contentDescription="@null" />
+        <ImageView android:layout_width="28dp" android:layout_height="28dp" android:layout_marginStart="4dp" android:layout_marginEnd="4dp" android:src="@drawable/wg_dot" android:tint="#FF0000" android:contentDescription="@null" />
+        <ImageView android:layout_width="28dp" android:layout_height="28dp" android:layout_marginStart="4dp" android:layout_marginEnd="4dp" android:src="@drawable/wg_dot" android:tint="#00FF00" android:contentDescription="@null" />
+        <ImageView android:layout_width="28dp" android:layout_height="28dp" android:layout_marginStart="4dp" android:layout_marginEnd="4dp" android:src="@drawable/wg_dot" android:tint="#003CFF" android:contentDescription="@null" />
+        <ImageView android:layout_width="28dp" android:layout_height="28dp" android:layout_marginStart="4dp" android:layout_marginEnd="4dp" android:src="@drawable/wg_dot" android:tint="#8C00FF" android:contentDescription="@null" />
+    </LinearLayout>
+</LinearLayout>

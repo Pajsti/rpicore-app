@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Náhledy widgetů ve výběru na ploše: stejný vzhled jako Widgets.kt, jen s ukázkovými hodnotami. -->
+<resources>
+    <style name="WgCard">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:padding">12dp</item>
+        <item name="android:background">@drawable/wg_card</item>
+    </style>
+    <style name="WgText">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:textColor">@color/glance_colorOnSurfaceVariant</item>
+    </style>
+    <style name="WgText.Title">
+        <item name="android:textColor">@color/glance_colorPrimary</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+    </style>
+    <style name="WgText.Big">
+        <item name="android:textColor">@color/glance_colorOnSurface</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+    <style name="WgButton">
+        <item name="android:layout_width">40dp</item>
+        <item name="android:layout_height">40dp</item>
+        <item name="android:padding">9dp</item>
+        <item name="android:layout_marginStart">5dp</item>
+        <item name="android:layout_marginEnd">5dp</item>
+        <item name="android:background">@drawable/wg_round</item>
+        <item name="android:tint">@color/glance_colorOnSecondaryContainer</item>
+    </style>
+    <style name="WgButton.Main">
+        <item name="android:layout_width">48dp</item>
+        <item name="android:layout_height">48dp</item>
+        <item name="android:padding">11dp</item>
+        <item name="android:background">@drawable/wg_round_main</item>
+        <item name="android:tint">@color/glance_colorOnPrimary</item>
+    </style>
+</resources>

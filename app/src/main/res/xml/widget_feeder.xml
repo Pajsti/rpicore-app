@@ -2,6 +2,8 @@
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:description="@string/widget_feeder_desc"
     android:initialLayout="@layout/glance_default_loading_layout"
+    android:previewImage="@drawable/preview_feeder"
+    android:previewLayout="@layout/preview_feeder"
     android:minWidth="180dp" android:minHeight="80dp"
     android:minResizeWidth="110dp" android:minResizeHeight="40dp"
     android:targetCellWidth="3" android:targetCellHeight="1"

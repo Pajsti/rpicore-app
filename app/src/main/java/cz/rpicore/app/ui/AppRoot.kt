@@ -5,17 +5,23 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -28,16 +34,25 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import cz.rpicore.app.ui.i18n.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBarDefaults
+import androidx.compose.material3.NavigationRailDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import cz.rpicore.app.ui.i18n.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuite
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffoldDefaults
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffoldLayout
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScope
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +64,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -113,10 +129,13 @@ private fun Shell(g: AppGraph, nav: NavHostController, snack: SnackbarHostState)
     val route = entry?.destination?.route ?: "overview"
     val status by g.server.status.collectAsStateWithLifecycle()
     val topLevel = route in bottom.map { it.route } || route == "more"
-    // Telefon na šířku s klávesnicí: na obsah by zbyly dva řádky, horní lišta počká.
-    val tight = WindowInsets.isImeVisible && LocalConfiguration.current.screenHeightDp < 480
+    // Telefon na šířku: lišty nahoře a dole by vzaly polovinu výšky. Nabídka je proto vlevo a horní lišta nižší.
+    val cfg = LocalConfiguration.current
+    val wide = cfg.screenHeightDp < 480 && cfg.screenWidthDp >= 560
+    // S klávesnicí by na obsah zbyly dva řádky, horní lišta počká.
+    val tight = WindowInsets.isImeVisible && cfg.screenHeightDp < 480
 
-    NavigationSuiteScaffold(navigationSuiteItems = {
+    Menu(if (wide) NavigationSuiteType.NavigationRail else NavigationSuiteScaffoldDefaults.calculateFromAdaptiveInfo(currentWindowAdaptiveInfo()), {
         (bottom + PageInfo("more", "Více", Icons.Default.GridView)).filter { Pages.visible(it, status) }.forEach { p ->
             item(
                 selected = route == p.route || (p.route == "more" && !topLevel),
@@ -129,6 +148,7 @@ private fun Shell(g: AppGraph, nav: NavHostController, snack: SnackbarHostState)
         }
     }) {
         val scroll = TopAppBarDefaults.enterAlwaysScrollBehavior()
+        var refreshes by remember { mutableIntStateOf(0) }
         // Nová obrazovka začíná nahoře → horní lištu vždy znovu ukázat (jinak zůstane sbalená z minulé).
         androidx.compose.runtime.LaunchedEffect(route) { scroll.state.heightOffset = 0f; scroll.state.contentOffset = 0f }
         Scaffold(
@@ -142,16 +162,20 @@ private fun Shell(g: AppGraph, nav: NavHostController, snack: SnackbarHostState)
                         if (topLevel && g.settings.current.wledUrl.isNotBlank())
                             IconButton(onClick = { nav.navigate("wled") { launchSingleTop = true } }) { Icon(Icons.Default.Lightbulb, "LED pásek (WLED)") }
                         EndpointChip(g, compact = !topLevel) { nav.navigate("settings/servers") { launchSingleTop = true } }
-                        IconButton(onClick = { g.endpoints.recheckNow(); g.server.refreshSoon() }) { Icon(Icons.Default.Refresh, "Obnovit") }
+                        IconButton(onClick = { refreshes++; g.endpoints.recheckNow(); g.server.refreshSoon() }) { Icon(Icons.Default.Refresh, "Obnovit") }
                     },
+                    expandedHeight = if (wide) 48.dp else TopAppBarDefaults.TopAppBarExpandedHeight,
                     scrollBehavior = scroll,
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background, scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background,
+                        scrolledContainerColor = if (wide) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surfaceContainer),
                 )
             },
             snackbarHost = { cz.rpicore.app.ui.i18n.TrSnackbarHost(snack) },
             containerColor = MaterialTheme.colorScheme.background,
         ) { pad ->
-            NavHost(nav, startDestination = "overview", Modifier.padding(pad)) {
+            val dir = LocalLayoutDirection.current
+            CompositionLocalProvider(LocalRefresh provides refreshes, LocalBelow provides if (WindowInsets.isImeVisible) 0.dp else pad.calculateBottomPadding()) {
+            NavHost(nav, startDestination = "overview", Modifier.padding(pad.calculateStartPadding(dir), pad.calculateTopPadding(), pad.calculateEndPadding(dir))) {
                 page("overview") { OverviewScreen() }
                 page("feeder") { FeederScreen() }
                 page("camera") { CameraScreen() }
@@ -161,18 +185,18 @@ private fun Shell(g: AppGraph, nav: NavHostController, snack: SnackbarHostState)
                 page("automation") { AutomationScreen() }
                 page("googlecast") { CastScreen() }
                 page("network") { NetworkScreen() }
-                composable("wled") { WledScreen() }
-                composable("pihole") { PiholeScreen() } // WebView si scrolluje sám
+                fullPage("wled") { WledScreen() }
+                fullPage("pihole") { PiholeScreen() }
                 page("storage") { StorageScreen() }
                 page("tunnel") { TunnelScreen() }
                 page("tailscale") { TailscaleScreen() }
                 page("utility") { UtilityScreen() }
                 page("dev") { DevScreen() }
-                composable("logs") { LogsScreen() }
-                composable("terminal") { TerminalScreen() }
+                fullPage("logs") { LogsScreen() }
+                fullPage("terminal") { TerminalScreen() }
                 page("system") { SystemScreen() }
                 page("acl") { AclScreen() }
-                composable("events") { EventsScreen() }
+                fullPage("events") { EventsScreen() }
                 page("settings") { SettingsScreen() }
                 page("settings/servers") { ServersScreen() }
                 page("settings/notifications") { NotificationSettingsScreen() }
@@ -180,9 +204,30 @@ private fun Shell(g: AppGraph, nav: NavHostController, snack: SnackbarHostState)
                 page("settings/about") { AboutScreen() }
                 page("module/{name}") { e -> GenericModuleScreen(e.arguments?.getString("name").orEmpty()) }
             }
+            }
         }
     }
 }
+
+/** Jako NavigationSuiteScaffold, jen nabídka po straně se dá posouvat: na malém displeji s velkým písmem se celá nevejde. */
+@Composable
+private fun Menu(type: NavigationSuiteType, items: NavigationSuiteScope.() -> Unit, content: @Composable () -> Unit) {
+    val side = type == NavigationSuiteType.NavigationRail
+    Surface(color = NavigationSuiteScaffoldDefaults.containerColor, contentColor = NavigationSuiteScaffoldDefaults.contentColor) {
+        val insets = if (side) NavigationRailDefaults.windowInsets else NavigationBarDefaults.windowInsets
+        val fit = if (side) Modifier.windowInsetsPadding(insets.only(WindowInsetsSides.Top)).verticalScroll(rememberScrollState()) else Modifier
+        NavigationSuiteScaffoldLayout({ NavigationSuite(fit, type, content = items) }, type) {
+            Box(Modifier.consumeWindowInsets(insets.only(if (side) WindowInsetsSides.Start else WindowInsetsSides.Bottom))) { content() }
+        }
+    }
+}
+
+/** Systémová lišta pod obsahem, když dole není nabídka. Stránky jsou vidět i pod ní, jen jejich konec zůstane nad ní. */
+private val LocalBelow = compositionLocalOf { 0.dp }
+
+/** Stránka, která vyplní okno a posouvá se sama (web, logy, terminál). */
+private fun androidx.navigation.NavGraphBuilder.fullPage(route: String, content: @Composable () -> Unit) =
+    composable(route) { Box(Modifier.fillMaxSize().padding(bottom = LocalBelow.current)) { content() } }
 
 /** Stránka se scrollováním, okraji a omezenou šířkou (čitelnost na tabletu/DeX). */
 private fun androidx.navigation.NavGraphBuilder.page(route: String, content: @Composable (androidx.navigation.NavBackStackEntry) -> Unit) =
@@ -194,7 +239,7 @@ private fun androidx.navigation.NavGraphBuilder.page(route: String, content: @Co
             ) {
                 ConnectionBanner()
                 content(e)
-                Spacer(Modifier.padding(PaddingValues(bottom = 24.dp)))
+                Spacer(Modifier.height(24.dp + LocalBelow.current))
             }
         }
     }

@@ -11,4 +11,16 @@
     <string name="widget_feeder_desc">Krmítko – příští krmení</string>
     <string name="widget_wled_desc">LED pásek – zapnutí, jas, barvy</string>
     <string name="widget_overview_desc">RPIcore – přehled</string>
+    <!-- ukázkové hodnoty v náhledech widgetů -->
+    <string name="wg_home">Doma</string>
+    <string name="wg_temperature">21,5 °C</string>
+    <string name="wg_climate">21,5 °C · 45 %</string>
+    <string name="wg_feeding">Krmení zítra 7:15</string>
+    <string name="wg_song">Název skladby</string>
+    <string name="wg_artist">Interpret · 35 %</string>
+    <string name="wg_feeder">Krmítko</string>
+    <string name="wg_next_feeding">zítra 7:15</string>
+    <string name="wg_last_feeding">naposledy dnes 7:15</string>
+    <string name="wg_strip">LED pásek</string>
+    <string name="wg_strip_on">zapnuto · 60 %</string>
 </resources>

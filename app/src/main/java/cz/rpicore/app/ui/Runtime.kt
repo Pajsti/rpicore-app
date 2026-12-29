@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.lifecycle.Lifecycle
@@ -26,6 +27,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 val LocalGraph = staticCompositionLocalOf<AppGraph> { error("AppGraph chybí") }
 val LocalSnackbar = staticCompositionLocalOf<SnackbarHostState> { error("Snackbar chybí") }
 val LocalNav = staticCompositionLocalOf<(String) -> Unit> { {} }
+/** Kolikrát někdo klepl na „Obnovit“ v horní liště: webové stránky (Pi-hole, WLED) se při změně načtou znovu. */
+val LocalRefresh = compositionLocalOf { 0 }
 
 /** Výsledek načtení dat obrazovky. */
 class Loadable<T>(initial: T?) {

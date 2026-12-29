@@ -11,4 +11,16 @@
     <string name="widget_feeder_desc">Fish feeder – next feeding</string>
     <string name="widget_wled_desc">LED strip – power, brightness, colors</string>
     <string name="widget_overview_desc">RPIcore – overview</string>
+    <!-- ukázkové hodnoty v náhledech widgetů -->
+    <string name="wg_home">Home</string>
+    <string name="wg_temperature">21.5 °C</string>
+    <string name="wg_climate">21.5 °C · 45 %</string>
+    <string name="wg_feeding">Feeding tomorrow 7:15</string>
+    <string name="wg_song">Song title</string>
+    <string name="wg_artist">Artist · 35 %</string>
+    <string name="wg_feeder">Feeder</string>
+    <string name="wg_next_feeding">tomorrow 7:15</string>
+    <string name="wg_last_feeding">last today 7:15</string>
+    <string name="wg_strip">LED strip</string>
+    <string name="wg_strip_on">on · 60 %</string>
 </resources>

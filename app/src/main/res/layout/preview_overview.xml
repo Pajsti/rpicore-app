@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" style="@style/WgCard">
+    <TextView style="@style/WgText.Title" android:text="@string/app_name" />
+    <TextView style="@style/WgText.Big" android:text="@string/wg_climate" android:textSize="24sp" />
+    <TextView style="@style/WgText" android:text="@string/wg_feeding" />
+    <TextView style="@style/WgText" android:text="CPU 12 % · 48 °C · RAM 52 %" />
+</LinearLayout>

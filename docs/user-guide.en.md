@@ -6,8 +6,8 @@ through the phone. The server is documented in the
 
 The interface is available in Czech and English; the default follows the system language. To change it,
 use **Jazyk / Language** under **Více › Nastavení › Vzhled a média** (More › Settings › Appearance and
-media) on the phone, or in **Nastavení** (Settings) on the watch. Home-screen widgets, watch tiles and complications are in
-Czech only. This guide shows the Czech labels in **bold**, with a translation where it helps.
+media) on the phone, or in **Nastavení** (Settings) on the watch. Widgets, watch tiles and complications use the
+same language. This guide shows the Czech labels in **bold**, with a translation where it helps.
 
 ## First start (phone)
 
@@ -18,6 +18,8 @@ Czech only. This guide shows the Czech labels in **bold**, with a translation wh
 3. Allow notifications when the app asks.
 
 ## Phone
+
+The menu is at the bottom. When you turn the phone sideways, it moves to the left so that the content gets more room.
 
 ### Přehled (Overview)
 Server state (CPU, temperature, memory, SD card), room climate, the feeder with a **Nakrmit teď**
@@ -52,7 +54,7 @@ pulse timing and the feeding history.
 ### Média (Media)
 - Player with cover, controls and volume. Volume also works with the phone's hardware buttons, from
   the notification and from the lock screen.
-- Queue, internet radio and library. You can upload your own cover for a song from the library.
+- Queue, internet radio and library. Adding to the queue doesn't start playing, ▶ does. You can upload your own cover for a song from the library.
 - **Nastavení přehrávání** (playback settings): sound output (USB DAC, Bluetooth speaker), Spotify
   Connect, and the **Program pro Spotify Connect** card. There you choose librespot, the unofficial
   Mix build, or Spotify Soloist, save the Soloist API key, and download or update Soloist.

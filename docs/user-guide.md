@@ -14,6 +14,8 @@ telefon. Serverová část je popsaná v repozitáři [rpicore-server](https://g
 
 ## Telefon
 
+Nabídka je dole. Když telefon otočíš na šířku, přesune se doleva, aby zbylo víc místa na obsah.
+
 ### Přehled
 Stav serveru (procesor, teplota, paměť, karta), klima v místnosti, krmítko s tlačítkem
 **Nakrmit teď**, poslední snímek kamery a právě hrající hudba. U Spotify Connect se ukáže obal
@@ -46,7 +48,7 @@ a historie krmení.
 ### Média
 - Přehrávač s obalem, ovládáním a hlasitostí. Hlasitost jde měnit i hardwarovými tlačítky telefonu,
   z oznámení a ze zamykací obrazovky.
-- Fronta, internetová rádia a knihovna. U písničky z knihovny můžeš nahrát vlastní obal.
+- Fronta, internetová rádia a knihovna. Přidání do fronty nic nespustí, hudbu pustí ▶. U písničky z knihovny můžeš nahrát vlastní obal.
 - **Nastavení přehrávání**: výstup zvuku (USB DAC, Bluetooth reproduktor), Spotify Connect a karta
   **Program pro Spotify Connect**. V ní vybíráš librespot, neoficiální Mix nebo Spotify Soloist,
   ukládáš Soloist API klíč a stahuješ nebo aktualizuješ Soloist.

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" style="@style/WgCard">
+    <TextView style="@style/WgText.Title" android:text="@string/wg_home" />
+    <TextView style="@style/WgText.Big" android:text="@string/wg_temperature" android:textSize="28sp" />
+    <TextView style="@style/WgText" android:text="45 % · 1018 hPa" />
+</LinearLayout>

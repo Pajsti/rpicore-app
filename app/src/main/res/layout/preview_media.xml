@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" style="@style/WgCard">
+    <TextView style="@style/WgText.Big" android:text="@string/wg_song" android:textSize="16sp" />
+    <TextView style="@style/WgText" android:text="@string/wg_artist" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:gravity="center">
+        <ImageView style="@style/WgButton" android:src="@drawable/wg_prev" android:contentDescription="@null" />
+        <ImageView style="@style/WgButton.Main" android:src="@drawable/wg_pause" android:contentDescription="@null" />
+        <ImageView style="@style/WgButton" android:src="@drawable/wg_next" android:contentDescription="@null" />
+    </LinearLayout>
+</LinearLayout>
