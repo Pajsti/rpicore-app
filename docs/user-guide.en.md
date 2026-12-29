@@ -33,19 +33,29 @@ pulse timing and the feeding history.
 ### Kamera (Camera)
 - **Živý obraz** (live view); **Doma / Pryč** (home / away) mode, where *Doma* means privacy and the
   camera sends no picture; snapshot, save clip, recording.
+- **Mluvit** (talk, the intercom): hold the button and talk, or tap it and talk until the next tap. Your voice plays from
+  a speaker connected to the Pi; the camera itself has none. The app asks for the microphone at the first press and never
+  turns it on outside the camera screen. Listening is muted meanwhile. Needs a server from the end of December 2026 or newer.
+- **Zvuk → Reproduktor pro interkom** (intercom speaker, under the microphone sensitivity): where the voice plays. It is
+  independent of the music output in *Média*. **Vyzkoušet** (test) plays a short sound.
 - **On mobile data** a short setting appears right under the picture; both switches start turned on:
   - **Šetřit data** (save data): picture and recordings in slightly lower quality, about a quarter of the data
     (needs a server from December 2026 or newer).
   - **Přednačítat záznamy** (preload recordings): downloads the 2 previous and 2 next recordings ahead.
 - **Detekce pohybu → Oblasti detekce** (detection zones): draw around places to watch (*Hlídat*) or ignore
   (*Nehlídat*) in the camera picture.
-- **Obraz** (picture): focus, exposure, brightness, contrast and mains frequency (50 Hz in Europe).
+- **Obraz** (picture): focus, exposure, brightness, contrast and mains frequency (50 Hz in Europe). **Datum a čas v
+  obraze** (date and time in the picture) adds them in a strip at the bottom, so snapshots and recordings have them too.
 - **Timeline of recordings**: pick a day. The timeline shows stretches with motion, and snapshots.
   - Pinch to zoom (from the whole day down to 2 minutes), drag to move, or use **+**, **−** and
     **celý den** (whole day).
   - Tap a stretch to play the clip inside the app. Double-tap or pinch the video to zoom up to 8×.
   - **Ukázat pohyb** (show motion) under the video marks the places that move in the picture, and the moments
     on the slider. Only the app draws it, the file stays as it is. It uses the current zones and sensitivity.
+  - **Stáhnout** (download) saves the recording to the phone's gallery (folder RPIcore), **Sdílet** (share) sends it to
+    another app. The phone converts it to an ordinary MP4 with sound, because other apps can't play the camera's format.
+    For a video it asks for the quality first: **Původní** (original), **Střední** (medium, about half the file) or
+    **Malá** (small, a smaller picture that suits messages). It works for snapshots too, those are saved right away.
   - The 2 previous and 2 next clips download in the background, so switching is instant.
   - Downloaded clips are only temporary: they are deleted about 15 minutes after you leave the app and never take
     more than 150 MB.

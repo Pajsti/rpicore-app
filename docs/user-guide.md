@@ -28,12 +28,18 @@ a historie krmení.
 ### Kamera
 - **Živý obraz**, přepnutí **Doma / Pryč** (Doma = soukromí, kamera neposílá obraz), snímek, uložení
   klipu, nahrávání.
+- **Mluvit** (interkom): podrž tlačítko a mluv, nebo na něj klepni a mluv do dalšího klepnutí. Hlas hraje z reproduktoru
+  připojeného k Pi, kamera sama reproduktor nemá. Aplikace se při prvním stisku zeptá na mikrofon; mimo obrazovku
+  kamery ho nikdy nezapíná. Poslech kamery je po tu dobu ztlumený. Potřebuje server z konce prosince 2026 nebo novější.
+- **Zvuk → Reproduktor pro interkom** (pod citlivostí mikrofonu): odkud hlas hraje. S výstupem hudby v Médiích nemá nic
+  společného. **Vyzkoušet** v něm zahraje krátký zvuk.
 - **Na mobilních datech** se hned pod obrazem ukáže krátké nastavení, na začátku je obojí zapnuté:
   - **Šetřit data**: obraz a záznamy v trochu nižší kvalitě, asi čtvrtina dat (potřebuje server z prosince 2026
     nebo novější).
   - **Přednačítat záznamy**: předem stáhne 2 předchozí a 2 další záznamy.
 - **Detekce pohybu → Oblasti detekce**: v obraze kamery obtáhni místa, která se mají hlídat, nebo naopak vynechat.
-- **Obraz**: ostření, expozice, jas, kontrast a frekvence sítě (v Evropě 50 Hz).
+- **Obraz**: ostření, expozice, jas, kontrast a frekvence sítě (v Evropě 50 Hz). **Datum a čas v obraze** je přidá
+  do proužku dole přímo v obraze, takže budou i ve snímcích a záznamech.
 - **Časová osa záznamů**: vyber den. Na ose jsou úseky s pohybem a snímky.
   - Přiblížení prsty (od celého dne až po 2 minuty), posun tažením, tlačítka **+**, **−** a
     **celý den**.
@@ -41,6 +47,10 @@ a historie krmení.
     video až 8×.
   - **Ukázat pohyb** pod videem vyznačí v obraze místa, kde se něco hýbe, a na posuvníku chvíle, kdy se to
     stalo. Kreslí to jen aplikace, soubor se nemění. Počítá se podle současných oblastí a citlivosti detekce.
+  - **Stáhnout** uloží záznam do galerie telefonu (složka RPIcore), **Sdílet** ho pošle do jiné aplikace. Telefon ho přitom
+    převede na běžné MP4 se zvukem, protože formát kamery jiné aplikace nepřehrají. U videa se nejdřív
+    zeptá na kvalitu: **Původní**, **Střední** (asi poloviční soubor), nebo **Malá** (menší obraz, hodí se do zpráv).
+    Jde to i se snímky, ty se uloží rovnou.
   - Na pozadí se stahují 2 předchozí a 2 další klipy, takže přepnutí je hned.
   - Stažené klipy jsou jen dočasné: smažou se asi 15 minut po odchodu z aplikace a nezaberou víc než 150 MB.
 - **Log pohybu** ukazuje posledních 5 událostí; **Zobrazit více** načte další.

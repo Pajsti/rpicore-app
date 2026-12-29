@@ -65,6 +65,33 @@ class CameraMotionTest {
         assertTrue(MotionMap.boxes(ring, gh).isEmpty())
     }
 
+    /** Mřížka obrazu, do kterého server vložil datum a čas; poslední čtyři řádky spočítané z opravdového proužku. */
+    private fun stamped(bottom: String) = bottom.chunked(2).map { it.toInt(16) }.let { b -> IntArray(w * gh) { if (it < 56 * w) ref[it] else b[it - 56 * w] } }
+
+    @Test fun runningClockInThePictureIsNotMotion() {
+        val at07 = stamped(
+            "ab94675d71756c69675a484b57626b696c91b7b6a18062544f52555755473d38497ba0afa888695169adae765d5c5e636868513d7ac5944774b588443e506783a6ac6a4a94ccbca598897e839da28e83" +
+            "1046484c10214246291046414f463d421021424c31104d354b10284f4c311010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010" +
+            "104f52831a10624f251a4f6b774f687e101062541e3e5842723e5677541e1010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010" +
+            "104c35352a214c4c252a4c2e394c2e3d10214c29102a442f3d2a183929101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010")
+        val at18 = stamped(
+            "ab94675d71756c69675a484b57626b696c91b7b6a18062544f52555755473d38497ba0afa888695169adae765d5c5e636868513d7ac5944774b588443e506783a6ac6a4a94ccbca598897e839da28e83" +
+            "1046484c10214246291046414f463d421021424c31104d354b1021424d2c1010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010" +
+            "104f52831a10624f251a4f6b774f687e101062541e3e5842723e106279491010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010" +
+            "104c35352a214c4c252a4c2e394c2e3d10214c29102a442f3d2a214c3e1c1010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010")
+        assertNotNull("bez vynechání by se jako pohyb ukázaly sekundy", MotionMap.changed(at18, at07, MotionMap.mask(emptyList(), gh), 100.0))
+        assertEquals(4, MotionMap.stampRows(at07, gh))
+        val mask = MotionMap.mask(emptyList(), gh, MotionMap.stampRows(at07, gh))
+        assertNull(MotionMap.changed(at18, at07, mask, 100.0))
+        // obraz bez data, ani úplná tma se neořezávají
+        assertEquals(0, MotionMap.stampRows(ref, gh))
+        assertEquals(0, MotionMap.stampRows(IntArray(w * gh) { 12 }, gh))
+        assertEquals(0, MotionMap.stampRows(IntArray(w * gh) { if (it / w >= 57) 12 else ref[it] }, gh))
+        // pohyb nad proužkem se ukáže dál
+        val moved = at18.copyOf().also { g -> for (y in 20..26) for (x in 30..40) g[y * w + x] = (g[y * w + x] + 90).coerceAtMost(255) }
+        assertEquals(1, MotionMap.boxes(MotionMap.changed(moved, at07, mask, 75.0)!!, gh).size)
+    }
+
     /** Obraz číslo [k]: klidná scéna se šumem, posunutá o [shift], s jasnějším místem od sloupce [block]. */
     private fun picture(k: Int, shift: Int = 0, block: Int? = null) = IntArray(w * gh) { i ->
         val v = (ref[i] + shift + noise[(i + k * 97) % (w * gh)]).coerceIn(0, 255)

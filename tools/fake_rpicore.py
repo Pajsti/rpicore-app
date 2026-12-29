@@ -31,12 +31,13 @@ import json
 import queue
 import secrets
 import socket
+import struct
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-ALL_PERMS = ["view_stream", "console", "modules", "config", "files",
+ALL_PERMS = ["view_stream", "talk", "console", "modules", "config", "files",
              "recording", "snapshot", "motion", "cast", "feeder"]
 CALL_PERMS = {"fishfeeder": "feeder", "googlecast": "cast", "webui": "config"}
 CAMERA_PERMS = {"get_mode": "view_stream", "get_status_info": "view_stream",
@@ -44,7 +45,10 @@ CAMERA_PERMS = {"get_mode": "view_stream", "get_status_info": "view_stream",
                 "stop_recording": "recording", "is_recording": "recording",
                 "save_clip": "recording", "clip_status": "view_stream",
                 "audio_status": "view_stream",
-                "camera_controls": "config", "set_controls": "config"}
+                "camera_controls": "config", "set_controls": "config",
+                "speakers": "config", "speaker_test": "config"}
+SPEAKERS = [{"id": "bluez_output.AA_BB_CC_DD_EE_FF.1", "name": "JBL Flip", "kind": "bluetooth", "connected": True},
+            {"id": "alsa_output.usb-Fake_DAC-00.analog-stereo", "name": "USB DAC", "kind": "usb", "connected": False}]
 BLOCKED = {"start", "stop", "restart", "load", "unload", "configure"}
 COOKIE = "rpicore_sess"
 
@@ -117,6 +121,9 @@ class State:
         self.fan = False
         self.mytail = {"funnel": False, "lan": True, "exit": True}
         self.zones = []
+        self.stamp = False
+        self.speaker = ""               # "" = automatic
+        self.voice = {"id": "", "since": 0.0, "bytes": 0, "peak": 0, "pieces": 0}
         self.controls = {"focus_auto": True, "focus": 0, "exposure_auto": True, "exposure": 156,
                          "brightness": 0, "contrast": 128, "power_line": 50}
         self.modules = {n: {"status": "running", "version": "1.0.0", "description": n,
@@ -276,6 +283,8 @@ def make_handler(st: State):
             p = urlparse(self.path).path.rstrip("/")
             if p.startswith("/__fake/"):
                 return self._fake(p)
+            if p == "/api/camera/talk":
+                return self._talk()
             try:
                 body = self._body()
             except ValueError:
@@ -360,6 +369,9 @@ def make_handler(st: State):
                     return
                 if p.endswith("/camera") and "motion.zones" in body:
                     st.zones = body["motion.zones"]
+                if p.endswith("/camera"):
+                    st.stamp = body.get("timestamp", st.stamp)
+                    st.speaker = body.get("intercom.device", st.speaker)
                 return self._json({"ok": True})
             if p == "/api/files/delete":
                 if not self._perm("files"):
@@ -447,7 +459,8 @@ def make_handler(st: State):
                 return {"mode": st.camera_mode, "motion": {"enabled": True, "sensitivity": 25,
                                                            "cooldown": 5, "record": False, "zones": st.zones},
                         "clips": {"pre_seconds": 15, "post_seconds": 15},
-                        "audio": {"enabled": False, "gain": 70}, "resolution": [640, 480], "fps": 15}
+                        "audio": {"enabled": False, "gain": 70}, "resolution": [640, 480], "fps": 15,
+                        "intercom": {"device": st.speaker}, "timestamp": st.stamp}
             return {}
 
         def _call(self, body):
@@ -561,6 +574,11 @@ def make_handler(st: State):
             if meth == "set_controls":
                 st.controls.update(a[0])
                 return {"ok": True, "applied": a[0], "errors": {}}
+            if meth == "speakers":
+                return {"device": st.speaker, "automatic": SPEAKERS[0]["name"], "speakers": SPEAKERS}
+            if meth == "speaker_test":
+                time.sleep(1)
+                return next((s["name"] for s in SPEAKERS if s["id"] == st.speaker), SPEAKERS[0]["name"])
             if meth == "get_mode":
                 return st.camera_mode
             if meth == "get_status_info":
@@ -570,8 +588,28 @@ def make_handler(st: State):
                         "clip": {"active": False, "remaining_s": 0.0, "buffered_s": 15.0},
                         "audio": {"enabled": False, "running": False, "error": "", "listeners": 0,
                                   "gain": 70},
+                        "intercom": {"active": False}, "timestamp": {"on": st.stamp, "supported": None},
                         "stream_token": "FAKE-SECRET-TOKEN"}   # real server leaks this too
             raise RuntimeError(f"Metoda '{meth}' není dostupná")
+
+        def _talk(self):
+            """Intercom: a piece of raw 16 kHz 16-bit mono sound. The speaker "connects" for a second."""
+            sound = self.rfile.read(min(int(self.headers.get("Content-Length", 0) or 0), 96_000))
+            if not self._authed():
+                return self._json({"ok": False, "error": "unauthorized"}, 401)
+            if not self._perm("talk"):
+                return
+            q = parse_qs(urlparse(self.path).query)
+            v = st.voice
+            if v["id"] != q.get("s", [""])[0]:
+                v.update(id=q.get("s", [""])[0], since=time.time(), bytes=0, peak=0, pieces=0)
+            v["bytes"] += len(sound)
+            v["pieces"] += 1
+            v["peak"] = max([v["peak"], *(abs(x) for (x,) in struct.iter_unpack("<h", sound[:len(sound) & ~1]))])
+            if q.get("end") == ["1"]:
+                print(f"TALK {v['bytes'] / 32000:.1f} s in {v['pieces']} pieces, peak {v['peak']}", flush=True)
+                return self._json({"ok": True, "ready": False, "ended": True})
+            return self._json({"ok": True, "ready": time.time() - v["since"] > 1, "speaker": SPEAKERS[0]["name"]})
 
         def _mjpeg(self):
             self.send_response(200)

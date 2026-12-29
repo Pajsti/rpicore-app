@@ -1,5 +1,7 @@
 package cz.rpicore.app.core.net
 
+import cz.rpicore.app.core.json.bool
+import cz.rpicore.app.core.json.get
 import cz.rpicore.app.core.json.jsonObjectOf
 import cz.rpicore.app.core.json.toJsonElement
 import kotlinx.serialization.json.JsonElement
@@ -62,6 +64,16 @@ class RpiApi(val c: RpiClient) {
     suspend fun snapshot() = c.post("/api/camera/snapshot", cls = UNSAFE)
     suspend fun record(start: Boolean) = c.post("/api/camera/record/" + (if (start) "start" else "stop"), cls = if (start) UNSAFE else IDEM)
     suspend fun saveClip() = c.call("camera", "save_clip", cls = UNSAFE)
+    /**
+     * Interkom: kousek hlasu (16 kHz, 16 bitů, mono) pro reproduktor u kamery. [id] je pro každé mluvení nové,
+     * [end] = poslední kousek. Vrací, jestli reproduktor už hraje (Bluetooth se připojuje i několik sekund).
+     */
+    suspend fun talk(id: String, sound: ByteArray, end: Boolean): Boolean =
+        c.postBytes("/api/camera/talk?s=$id" + if (end) "&end=1" else "", sound, UNSAFE)["ready"].bool == true
+    /** Reproduktory, ze kterých může hrát hlas z interkomu. */
+    suspend fun speakers() = c.call("camera", "speakers")
+    /** Zahraje v reproduktoru interkomu krátký zvuk a vrátí jeho jméno; vypnutý Bluetooth reproduktor se nejdřív připojuje. */
+    suspend fun testSpeaker() = c.call("camera", "speaker_test", cls = UNSAFE, timeoutMs = 45_000)
     /** Ovládací prvky obrazu (rozsahy z kamery + uložené hodnoty). */
     suspend fun cameraControls() = c.call("camera", "camera_controls")
     /** Změní prvky obrazu (expozice, jas…) hned v kameře; [save] = false je jen náhled při tažení posuvníku. */

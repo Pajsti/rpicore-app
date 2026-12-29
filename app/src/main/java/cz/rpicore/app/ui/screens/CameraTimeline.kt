@@ -16,6 +16,8 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -37,7 +39,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.withResumed
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -57,9 +61,12 @@ import cz.rpicore.app.core.json.*
 import cz.rpicore.app.core.media.ClipFile
 import cz.rpicore.app.core.model.CamFiles
 import cz.rpicore.app.core.model.CamItem
+import cz.rpicore.app.core.net.userMessage
 import cz.rpicore.app.ui.*
 import cz.rpicore.app.ui.components.*
 import cz.rpicore.app.ui.theme.LocalSemantic
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -183,6 +190,7 @@ fun RecordingsCard(reloadKey: Int, actions: Actions) {
                     } } }) { Icon(Icons.Default.Delete, "Smazat") }
                 IconButton(onClick = { next?.let { selected = it } }, enabled = next != null) { Icon(Icons.Default.SkipNext, "Další") }
             }
+            ExportRow(sel, low, actions)
         } }
 
         // Seznam jen pro vybraný den: posledních 5, další po klepnutí na „Zobrazit více“.
@@ -207,6 +215,56 @@ fun RecordingsCard(reloadKey: Int, actions: Actions) {
         }
     }
     confirm.Dialog()
+}
+
+/** Uložit vybraný záznam do galerie, nebo ho poslat do jiné aplikace. Video se kvůli tomu převádí na MP4. */
+@Composable
+private fun ExportRow(item: CamItem, low: Boolean, actions: Actions) {
+    val g = LocalGraph.current
+    val ctx = LocalContext.current
+    val app = rememberAppScope()
+    val screen = rememberCoroutineScope()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var ask by remember { mutableStateOf<Pair<CamItem, Boolean>?>(null) }       // přehrávač mezitím může přejít na další záznam
+    fun start(item: CamItem, quality: Quality, scope: CoroutineScope, use: suspend (Exports.Ready) -> Unit) = scope.launch {
+        try {
+            g.exports.with(item, quality, low) { r -> use(r); if (r.silent) actions.toast("Zvuk se nepodařilo převést, video je bez něj") }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { actions.toast(e.userMessage()) }
+    }
+    // Uložení doběhne i po odchodu z obrazovky, okno Sdílet by tam ale už překvapilo.
+    fun go(item: CamItem, share: Boolean, quality: Quality) =
+        if (share) start(item, quality, screen) { r -> lifecycle.withResumed { g.exports.share(ctx, r) } }
+        else start(item, quality, app) { r -> g.exports.toGallery(r); actions.toast("Uloženo do galerie") }
+    /** Snímek je malý, u něj není z čeho vybírat. */
+    fun press(share: Boolean) { if (item.isVideo) ask = item to share else go(item, share, Quality.ORIGINAL) }
+    ask?.let { (clip, share) ->
+        val whole = low && !g.clips.has(clip.path, clip.size)
+        AlertDialog(onDismissRequest = { ask = null }, title = { Text(if (share) "V jaké kvalitě sdílet?" else "V jaké kvalitě stáhnout?") }, text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Záznam z ${clip.atMs.local().format(HMS)}", style = MaterialTheme.typography.bodySmall)
+                Quality.entries.forEach { q ->
+                    ListRow(q.label, q.hint, onClick = { ask = null; go(clip, share, q) })
+                    if (whole && q == Quality.ORIGINAL) Text("Přes mobilní data se stáhne ${dec(clip.sizeStr)}.", Modifier.padding(start = 4.dp), style = MaterialTheme.typography.bodySmall,
+                        color = LocalSemantic.current.warn)
+                }
+            }
+        }, confirmButton = { TextButton(onClick = { ask = null }) { Text("Zrušit") } })
+    }
+    val now = g.exports.now
+    if (now != null) Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val p = now.progress
+            val at = now.item.atMs.local().format(HMS)
+            Text(if (!now.item.isVideo) "Stahuji snímek z $at…" else if (p == null) "Stahuji záznam z $at…" else "Připravuji video z $at… ${(p * 100).toInt()} %",
+                Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton(onClick = now::cancel) { Text("Zrušit") }
+        }
+        now.progress?.let { p -> LinearProgressIndicator({ p }, Modifier.fillMaxWidth()) } ?: LinearProgressIndicator(Modifier.fillMaxWidth())
+    } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = { press(share = false) }, Modifier.weight(1f)) { Icon(Icons.Default.Download, null); Gap(); Text("Stáhnout") }
+        OutlinedButton(onClick = { press(share = true) }, Modifier.weight(1f)) {
+            Icon(Icons.Default.Share, null); Gap(); Text("Sdílet") }
+    }
 }
 
 private const val MIN_VIEW_MS = 2 * 60_000L

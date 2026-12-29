@@ -103,6 +103,12 @@ class RpiClient(
             (parseJson(r, path) as? JsonObject ?: throw RpiError.Protocol("očekáván objekt")).also(::checkOk)
         }
 
+    /** Jako [post], ale tělo jsou samotná data (zvuk). */
+    suspend fun postBytes(path: String, body: ByteArray, cls: RequestClass): JsonObject =
+        exec(path, cls, null, { url -> Request.Builder().url(url).post(body.toRequestBody(BYTES)) }) { r ->
+            (parseJson(r, path) as? JsonObject ?: throw RpiError.Protocol("očekáván objekt")).also(::checkOk)
+        }
+
     /** Generické RPC `POST /api/call` → `result`. */
     suspend fun call(
         module: String, method: String, args: List<Any?> = emptyList(), kwargs: Map<String, Any?>? = null,
@@ -363,6 +369,7 @@ class RpiClient(
         const val LOCK_MS = 60_000L
         private const val TAG = "RpiClient"
         private val JSON = "application/json".toMediaType()
+        private val BYTES = "application/octet-stream".toMediaType()
         fun hostKey(u: HttpUrl) = "${u.scheme}://${u.host}:${u.port}"
     }
 }

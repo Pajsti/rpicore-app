@@ -17,6 +17,8 @@ import kotlinx.serialization.json.JsonObject
 /** Oprávnění serveru (`ALL_PERMS` v IPACLManager). */
 object Perm {
     const val VIEW_STREAM = "view_stream"
+    /** Mluvit do reproduktoru u kamery (starší server ho nezná). */
+    const val TALK = "talk"
     const val CONSOLE = "console"
     const val MODULES = "modules"
     const val CONFIG = "config"
@@ -26,9 +28,9 @@ object Perm {
     const val MOTION = "motion"
     const val CAST = "cast"
     const val FEEDER = "feeder"
-    val ALL = listOf(VIEW_STREAM, CONSOLE, MODULES, CONFIG, FILES, RECORDING, SNAPSHOT, MOTION, CAST, FEEDER)
+    val ALL = listOf(VIEW_STREAM, TALK, CONSOLE, MODULES, CONFIG, FILES, RECORDING, SNAPSHOT, MOTION, CAST, FEEDER)
     val LABELS = mapOf(
-        VIEW_STREAM to "Stream kamery", CONSOLE to "Konzole / logy", MODULES to "Správa modulů", CONFIG to "Konfigurace",
+        VIEW_STREAM to "Stream kamery", TALK to "Interkom", CONSOLE to "Konzole / logy", MODULES to "Správa modulů", CONFIG to "Konfigurace",
         FILES to "Soubory", RECORDING to "Nahrávání", SNAPSHOT to "Snímky", MOTION to "Režim kamery / pohyb",
         CAST to "Google Cast", FEEDER to "Krmítko",
     )

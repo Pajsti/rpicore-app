@@ -25,6 +25,7 @@ import cz.rpicore.app.core.i18n.I18n
 import cz.rpicore.app.core.i18n.I18n.raw
 import cz.rpicore.app.core.json.*
 import cz.rpicore.app.core.model.Perm
+import cz.rpicore.app.core.model.Status
 import cz.rpicore.app.ui.*
 import cz.rpicore.app.ui.components.*
 import cz.rpicore.app.ui.theme.LocalSemantic
@@ -45,19 +46,19 @@ fun CameraScreen() {
     val cfgL = rememberLoad("cfg", enabled = st.can(Perm.CONFIG)) { g.api.config("camera").obj ?: JsonObject(emptyMap()) }
     val i = info.data
     val cfg = cfgL.data
-    val mode = i?.get("mode").str ?: cfg?.get("mode").str ?: "away"
+    val mode = i?.get("mode").str ?: st.camera?.mode ?: cfg?.get("mode").str ?: "away"
     var filesKey by remember { mutableIntStateOf(0) }
 
     if (!running) SectionCard {
         Box(Modifier.fillMaxWidth().aspectRatio(16 / 9f), contentAlignment = Alignment.Center) { CamMessage("Kamera není spuštěná") }
         MobileDataBox(st.can(Perm.FILES))
     }
-    else if (st.can(Perm.VIEW_STREAM)) LiveCard(i, cfg, mode, st.can(Perm.MOTION), st.can(Perm.SNAPSHOT), st.can(Perm.RECORDING), st.can(Perm.FILES), actions, info, st.camera?.problem) { filesKey++ }
+    else if (st.can(Perm.VIEW_STREAM)) LiveCard(i, cfg, mode, st, actions, info) { filesKey++ }
     else LockedCard(Perm.VIEW_STREAM)
 
     if (st.can(Perm.FILES)) RecordingsCard(filesKey, actions)
     if (cfg != null) { key(cfgL.version) { MotionCard(cfg, actions); AudioCard(cfg, i, running, mode, actions) } }
-    if (cfg != null && running) ImageCard(actions)
+    if (cfg != null && running) ImageCard(cfg, i, actions)
     if (cfg != null) key(cfgL.version) { CameraSettings(cfg, actions) }
 }
 
@@ -82,8 +83,9 @@ private fun MobileDataBox(files: Boolean) {
 }
 
 @Composable
-private fun LiveCard(i: JsonObject?, cfg: JsonObject?, mode: String, canMotion: Boolean, canSnap: Boolean, canRec: Boolean, canFiles: Boolean,
-                     actions: Actions, info: Loadable<JsonObject>, problem: String?, onFilesChanged: () -> Unit) {
+private fun LiveCard(i: JsonObject?, cfg: JsonObject?, mode: String, status: Status, actions: Actions, info: Loadable<JsonObject>, onFilesChanged: () -> Unit) {
+    val canMotion = status.can(Perm.MOTION); val canRec = status.can(Perm.RECORDING)
+    val problem = status.camera?.problem
     val g = LocalGraph.current
     val ctx = LocalContext.current
     val net by g.endpoints.state.collectAsStateWithLifecycle()
@@ -92,6 +94,12 @@ private fun LiveCard(i: JsonObject?, cfg: JsonObject?, mode: String, canMotion: 
     var full by remember { mutableStateOf(false) }
     var listen by remember { mutableStateOf<androidx.media3.exoplayer.ExoPlayer?>(null) }
     DisposableEffect(Unit) { onDispose { listen?.release() } }
+    val talk = rememberTalk(actions)
+    // Při mluvení se kamera neposlouchá, jinak by se hlas vracel; zvuk z ní jde se zpožděním, proto ještě chvíli potom.
+    LaunchedEffect(talk.state == Talk.State.OFF, listen) {
+        if (talk.state == Talk.State.OFF && listen?.volume == 0f) delay(2_000)
+        listen?.volume = if (talk.state == Talk.State.OFF) 1f else 0f
+    }
     val recording = i?.get("is_recording").bool == true
     // The clip is finished some time after its last second: say so and show it among the recordings.
     var clips by remember { mutableIntStateOf(0) }
@@ -115,14 +123,16 @@ private fun LiveCard(i: JsonObject?, cfg: JsonObject?, mode: String, canMotion: 
         val box = Modifier.fillMaxWidth().aspectRatio(16 / 9f).clip(MaterialTheme.shapes.medium)
         if (mode == "home") CamBox("Režim Doma – kamera je neaktivní.", box)
         else MjpegView(stream, box.clickable { full = true }, active = !full, problem = problem)
-        MobileDataBox(canFiles)
+        // starší server interkom nemá a v hlášení o kameře o něm nic není
+        if (i?.get("intercom").obj != null && status.can(Perm.TALK)) TalkButton(talk, actions)
+        MobileDataBox(status.can(Perm.FILES))
         Buttons {
             if (mode != "home") OutlinedButton(onClick = { full = true }) { Icon(Icons.Default.Fullscreen, null); cz.rpicore.app.ui.components.Gap(); Text("Celá obrazovka") }
             if (audioOn) OutlinedButton(onClick = {
                 if (listen != null) { listen?.release(); listen = null }
                 else listen = buildPlayer(ctx, g, "/rpicore/audio").also { if (it == null) actions.toast("Server není dostupný") }
             }) { Icon(if (listen != null) Icons.Default.VolumeOff else Icons.Default.VolumeUp, null); cz.rpicore.app.ui.components.Gap(); Text(if (listen != null) "Ztlumit" else "Poslech") }
-            if (canSnap) OutlinedButton(enabled = !actions.isBusy("snap"), onClick = { actions.run("snap", "Snímek uložen", onDone = { onFilesChanged() }) { g.api.snapshot() } }) {
+            if (status.can(Perm.SNAPSHOT)) OutlinedButton(enabled = !actions.isBusy("snap"), onClick = { actions.run("snap", "Snímek uložen", onDone = { onFilesChanged() }) { g.api.snapshot() } }) {
                 Icon(Icons.Default.PhotoCamera, null); cz.rpicore.app.ui.components.Gap(); Text("Snímek") }
             if (canRec) OutlinedButton(enabled = !actions.isBusy("clip"), onClick = { actions.run("clip", "Ukládám klip…", onDone = { clips++ }) { g.api.saveClip() } }) {
                 Icon(Icons.Default.VideoFile, null); cz.rpicore.app.ui.components.Gap(); Text("Uložit klip") }
@@ -192,18 +202,21 @@ private fun AudioCard(cfg: JsonObject, i: JsonObject?, running: Boolean, mode: S
             en.value -> "Mikrofon se spouští…"
             else -> "Mikrofon je vypnutý."
         })
+        if (i?.get("intercom").obj != null) SpeakerChoice(actions)
     }
 }
 
-/** Obraz kamery: ostření, expozice, jas, kontrast, frekvence sítě – uloží se a hned použijí. */
+/** Obraz kamery: datum a čas, ostření, expozice, jas, kontrast, frekvence sítě – uloží se a hned použijí. */
 @Composable
-private fun ImageCard(actions: Actions) {
+private fun ImageCard(cfg: JsonObject, i: JsonObject?, actions: Actions) {
     val g = LocalGraph.current
     val load = rememberLoad("camctl") { g.api.cameraControls().obj ?: JsonObject(emptyMap()) }
+    val stamp = i?.get("timestamp").obj               // starší server ho neumí
     val d = load.data ?: return
     val h = d["controls"].obj ?: JsonObject(emptyMap())
     val c = d["config"].obj ?: JsonObject(emptyMap())
     fun range(name: String) = h[name].obj?.let { (it["min"].int ?: 0)..(it["max"].int ?: 0) }
+    val stampOn = remember(cfg) { Saved(cfg["timestamp"].bool == true) }
     val scope = rememberAppScope()
     val pump = remember { ControlPump(scope, { v, s -> g.api.setCameraControls(v, s).obj?.get("errors").obj?.keys.orEmpty() }, actions::toast) }
     key(load.version) {
@@ -220,6 +233,11 @@ private fun ImageCard(actions: Actions) {
         val con = remember { ImageControl("contrast", (c["contrast"].int ?: 128).toFloat(), pump) { it.toInt() } }
         val pl = remember { ImageControl("power_line", c["power_line"].int ?: 50, pump) }
         SectionCard("Obraz", Icons.Default.Tune) {
+            if (stamp != null) {
+                ToggleRow("Datum a čas v obraze", stampOn.value, { on -> actions.save(stampOn, on) { g.api.setConfig("camera", mapOf("timestamp" to it)) } },
+                    "Proužek dole přímo v obraze, takže je i ve snímcích a záznamech. Zakryje spodních 5 % obrazu.")
+                if (stampOn.value && stamp["supported"].bool == false) Note("Do obrazu téhle kamery se datum a čas vložit nedá.", NoteKind.WARN)
+            }
             d["error"].str?.let { Note(it, NoteKind.ERR) }
             if (h.containsKey("focus_automatic_continuous")) ToggleRow("Automatické ostření", fa.value, { fa.save(it) }, "Vypni a zaostři ručně, když kamera „pumpuje“.")
             range("focus_absolute")?.let { r ->

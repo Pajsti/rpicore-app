@@ -45,10 +45,20 @@ object MotionMap {
         (sum / ((x1 - x0) * (y1 - y0) * 1000L)).toInt()
     }
 
-    /** Které buňky se hlídají (bez hlídané oblasti celý obraz, vynechané se vždy vyříznou). */
-    fun mask(zones: List<Zone>, gh: Int): BooleanArray {
+    /**
+     * Kolik řádků mřížky dole zabírá proužek s datem a časem (vpravo je celý černý, vlevo má světlé číslice) i s tím
+     * řádkem, kam může zasahovat. Pi hledá pohyb v obraze bez něj, tady by se jako pohyb ukazovaly běžící sekundy.
+     */
+    fun stampRows(luma: IntArray, gh: Int): Int {
+        val n = (1..gh / 10).takeWhile { r -> (W * 3 / 4 until W).all { luma[(gh - r) * W + it] <= 24 } }.size
+        return if ((gh - n until gh).any { y -> (0 until W / 4).any { luma[y * W + it] >= 50 } }) n + 1 else 0
+    }
+
+    /** Které buňky se hlídají (bez hlídané oblasti celý obraz, vynechané a [skip] řádků dole se vždy vyříznou). */
+    fun mask(zones: List<Zone>, gh: Int, skip: Int = 0): BooleanArray {
         val (ignore, watch) = zones.partition { it.ignore }
         return BooleanArray(W * gh) { i ->
+            if (i / W >= gh - skip) return@BooleanArray false
             val x = (i % W + 0.5f) / W
             val y = (i / W + 0.5f) / gh
             (watch.isEmpty() || watch.any { inside(x, y, it.points) }) && ignore.none { inside(x, y, it.points) }
@@ -133,19 +143,20 @@ fun findMotion(clip: ClipFile, zones: List<Zone>, sensitivity: Double, onFrame: 
     for (i in 0 until clip.size step max(1, (clip.size + MAX_CHECKS - 1) / MAX_CHECKS)) {
         val time = clip.times[i]
         val jpeg = clip.jpeg(i) ?: continue
-        val s = scan ?: run {
+        if (gh == 0) {
             BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, opts.apply { inJustDecodeBounds = true })
             opts.inJustDecodeBounds = false
-            if (opts.outWidth <= 0) return@run null               // poškozený snímek
+            if (opts.outWidth <= 0) continue                      // poškozený snímek
             gh = MotionMap.gridHeight(opts.outWidth, opts.outHeight)
             // zmenšení přímo při dekódování JPEG je rychlé (Pi dělá totéž)
             opts.inSampleSize = listOf(8, 4, 2, 1).first { opts.outWidth / it >= MotionMap.W || it == 1 }
-            MotionScan(MotionMap.mask(zones, gh), gh, sensitivity).also { scan = it }
-        } ?: continue
+        }
         val b = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, opts) ?: continue
         val px = IntArray(b.width * b.height)
         b.getPixels(px, 0, b.width, 0, 0, b.width, b.height)
-        onFrame(i, s.next(time, MotionMap.luma(px, b.width, b.height, gh)))
+        val luma = MotionMap.luma(px, b.width, b.height, gh)
+        val s = scan ?: MotionScan(MotionMap.mask(zones, gh, MotionMap.stampRows(luma, gh)), gh, sensitivity).also { scan = it }
+        onFrame(i, s.next(time, luma))
         b.recycle()
     }
 }
