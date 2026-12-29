@@ -1,7 +1,14 @@
 package cz.rpicore.app
 
 import cz.rpicore.app.core.media.ClipFile
+import cz.rpicore.app.core.media.GrowingFile
 import cz.rpicore.app.core.media.MkvMjpegReader
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import cz.rpicore.app.core.model.CamFiles
 import cz.rpicore.app.core.model.CamItem
 import cz.rpicore.app.core.net.RpiClient
@@ -10,9 +17,11 @@ import okio.buffer
 import okio.source
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
@@ -80,6 +89,37 @@ class MkvMjpegTest {
         val cut = open(synthetic().let { it.copyOf(it.size - 2) })
         assertEquals(2, cut.size); assertArrayEquals(jpeg(2), cut.jpeg(1)); cut.close()
         open(byteArrayOf(1, 2, 3)).use { assertEquals(0, it.size) }
+    }
+
+    @Test fun clipIsReadWhileItIsComing() = runBlocking {
+        val data = synthetic(); val dir = java.nio.file.Files.createTempDirectory("clip").toFile()
+        val f = GrowingFile().apply { start(File(dir, "a.part"), File(dir, "a.mkv")); attempt(data.size.toLong()) }
+        val c = ClipFile(f)
+        val reading = launch(Dispatchers.IO) { c.load { isActive } }
+        fun send(from: Int, to: Int) = f.write(data.copyOfRange(from, to), to - from)
+        suspend fun frames(n: Int) = withTimeout(5_000) { while (c.size < n) delay(5) }
+        val second = String(data, Charsets.ISO_8859_1).lastIndexOf(String(jpeg(2), Charsets.ISO_8859_1))
+        send(0, second + 2)                                  // první snímek, zvuk a kousek druhého snímku
+        frames(1); delay(50)
+        assertEquals(1, c.size); assertArrayEquals(jpeg(1), c.jpeg(0)); assertFalse(c.complete)
+        assertEquals(0, c.indexAt(500))
+        // spadlé spojení: druhý pokus začne znova, co už tu je, se nezapíše podruhé
+        f.attempt(data.size.toLong())
+        send(0, second + 10); frames(2)
+        assertEquals(ClipFile.Sound.MP3, withTimeout(5_000) { c.begin() })
+        send(second + 10, data.size); f.stop(); File(dir, "a.part").renameTo(File(dir, "a.mkv")); f.finish(File(dir, "a.mkv"))
+        reading.join()
+        assertTrue(c.complete); assertNull(c.error)
+        assertArrayEquals(longArrayOf(0, 0, 1), c.times); assertArrayEquals(jpeg(3), c.jpeg(2)); assertArrayEquals(byteArrayOf(1, 2, 3), c.audio)
+        assertArrayEquals(data, File(dir, "a.mkv").readBytes())
+        c.close()
+        // jiný soubor pod stejným jménem se s rozdělaným nesmíchá
+        try { GrowingFile().apply { attempt(5); attempt(6) }; fail() } catch (e: java.io.IOException) { }
+        // zavření nečeká na zbytek
+        val g = GrowingFile().apply { start(File(dir, "b.part"), File(dir, "b.mkv")); attempt(9) }
+        val b = ClipFile(g); val r = launch(Dispatchers.IO) { b.load { isActive } }
+        g.write(data, 20); delay(30); b.close(); withTimeout(1_000) { r.join() }; g.stop()
+        assertNull(withTimeout(1_000) { b.begin() })
     }
 
     /** Skutečný klip z kamery (není v repu – soukromé video): RPICORE_TEST_CLIP=/cesta/clip.mkv */

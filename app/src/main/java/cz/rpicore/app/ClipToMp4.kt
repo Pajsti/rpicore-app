@@ -103,7 +103,7 @@ class ClipToMp4(private val clip: ClipFile, private val quality: Quality = Quali
                 bitmap = b
                 if (from == size) yuv.set(b)
                 else Bitmap.createScaledBitmap(b, w, h, true).let { yuv.set(it); if (it !== b) it.recycle() }
-                last = maxOf(clip.times[i] * 1000, last + 1000)     // dva snímky ve stejnou chvíli by soubor zkazily
+                last = maxOf(clip.time(i) * 1000, last + 1000)     // dva snímky ve stejnou chvíli by soubor zkazily
                 out.push(last) { ix -> yuv.copyTo(codec.getInputImage(ix) ?: throw IllegalStateException("getInputImage")); w * h * 3 / 2 }
             }
             out.finish()

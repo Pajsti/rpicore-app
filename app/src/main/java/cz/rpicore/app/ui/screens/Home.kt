@@ -13,6 +13,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import cz.rpicore.app.core.i18n.I18n.raw
 import cz.rpicore.app.core.json.*
+import cz.rpicore.app.core.model.RuleCommands
 import cz.rpicore.app.ui.*
 import cz.rpicore.app.ui.components.*
 import cz.rpicore.app.ui.i18n.tr
@@ -151,41 +152,54 @@ fun AutomationScreen() = ConfigModulePage("automation") { cfg, running, actions,
         if (!running) Note("Test vyžaduje běžící modul.")
     }
 
-    var rn by remember { mutableStateOf("") }; var rt by remember { mutableStateOf("") }; var ra by remember { mutableStateOf("") }
+    // What rules can be made of; an older server doesn't have the list, there only simple rules can be typed.
+    val list = remember { OpenList() }
+    val offered = rememberLoad("c", enabled = running) { RuleCommands.parse(g.api.call("automation", "rule_commands")) }.data
+    val commands = offered ?: remember { RuleCommands() }
+    var draft by remember { mutableStateOf(RuleDraft()) }
     SectionCard("Pravidla (KDYŽ → PAK)", Icons.Default.Bolt) {
         if (rules.isEmpty()) Empty("Žádná pravidla")
         rules.forEach { r ->
             val id = r["id"].str
-            ListRow(raw(r["name"].str), raw("${r["trigger"].str} → ${r["action"].str}") + (r["fire_count"].int?.takeIf { it > 0 }?.let { " · ${it}×" } ?: ""), Icons.Default.Bolt,
-                iconTint = if (r["enabled"].bool == true) sem.ok else sem.muted) {
+            ListRow(raw(r["name"].str), raw(commands.sentence(r.triggers(), r.actions(), r["match"].str == "any")) + (r["fire_count"].int?.takeIf { it > 0 }?.let { " · ${it}×" } ?: ""), Icons.Default.Bolt,
+                iconTint = if (r["enabled"].bool == true) sem.ok else sem.muted, lines = 8, onClick = if (running && offered != null) ({ draft = RuleDraft(r) }) else null) {
                 Switch(r["enabled"].bool == true, { en -> actions.run("rt:$id", refresh = false, onDone = { rulesL.reload() }) { g.api.call("automation", "toggle_rule", id, en, cls = IDEMP) } }, enabled = running)
-                SmallIconButton(Icons.Default.Delete, "Smazat", { confirm.ask("Smazat pravidlo?", raw(r["name"].str)) { actions.run("rd", "Smazáno", onDone = { rulesL.reload(); reload() }) { g.api.call("automation", "remove_rule", id, cls = IDEMP) } } })
+                SmallIconButton(Icons.Default.Delete, "Smazat", { confirm.ask("Smazat pravidlo?", raw(r["name"].str)) {
+                    actions.run("rd", "Smazáno", onDone = { rulesL.reload(); reload(); if (draft.id == id) draft = RuleDraft() }) { g.api.call("automation", "remove_rule", id, cls = IDEMP) } } })
             }
         }
+        if (rules.isNotEmpty() && offered != null) Text("Klepnutím na pravidlo ho upravíš.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Divider()
-        Note("Spouštěče: time:7:30 · interval:60 · gpio:22:HIGH · event:camera.motion · event:fishfeeder.started · event:fishfeeder.fed\n" +
-            "Akce: gpio:set:18:HIGH · module:fishfeeder:feed_now · module:camera:start · camera:away · camera:home · camera:toggle · camera:clip · camera:clip:60 · event:emit:x · shell:uptime")
         Text("Předvolby", style = MaterialTheme.typography.labelLarge)
         Buttons {
-            AssistChip({ rn = tr("Klip při krmení"); rt = "event:fishfeeder.started"; ra = "camera:clip:60"; actions.toast("Vyplněno – zkontroluj a klikni Přidat pravidlo") }, { Text("Klip při krmení") }, leadingIcon = { Icon(Icons.Default.Videocam, null) })
-            AssistChip({ rn = tr("Krmení v 7:00"); rt = "time:7:00"; ra = "module:fishfeeder:feed_now"; actions.toast("Vyplněno – zkontroluj a klikni Přidat pravidlo") }, { Text("Krmení v čas") }, leadingIcon = { Icon(cz.rpicore.app.ui.components.RpIcons.Fish, null) })
-            AssistChip({ rn = tr("Kamera Pryč v 7:00"); rt = "time:7:00"; ra = "camera:away"; actions.toast("Vyplněno – zkontroluj a klikni Přidat pravidlo") }, { Text("Kamera Pryč v čas") }, leadingIcon = { Icon(Icons.Default.Videocam, null) })
-            AssistChip({ rn = tr("Kamera Doma v 7:15"); rt = "time:7:15"; ra = "camera:home"; actions.toast("Vyplněno – zkontroluj a klikni Přidat pravidlo") }, { Text("Kamera Doma v čas") }, leadingIcon = { Icon(Icons.Default.Home, null) })
+            @Composable fun preset(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, name: String, triggers: List<String>, action: String) =
+                AssistChip({ draft = RuleDraft(name = tr(name), triggers = triggers, actions = listOf(action)); actions.toast("Vyplněno – zkontroluj a klikni Přidat pravidlo") }, { Text(label) }, leadingIcon = { Icon(icon, null) })
+            preset("Klip při krmení", Icons.Default.Videocam, "Klip při krmení", listOf("event:fishfeeder.started"), "camera:clip:60")
+            if (offered != null) preset("Klip při pohybu v noci", Icons.Default.Visibility, "Klip při pohybu v noci", listOf("event:camera.motion", "between:22:00-6:00"), "camera:clip:60")
+            preset("Krmení v čas", RpIcons.Fish, "Krmení v 7:00", listOf("time:7:00"), "module:fishfeeder:feed_now")
+            preset("Kamera Pryč v čas", Icons.Default.Videocam, "Kamera Pryč v 7:00", listOf("time:7:00"), "camera:away")
+            preset("Kamera Doma v čas", Icons.Default.Home, "Kamera Doma v 7:15", listOf("time:7:15"), "camera:home")
         }
-        Field("Název", rn, { rn = it }); Field("Spouštěč", rt, { rt = it }, placeholder = "time:7:30", mono = true); Field("Akce", ra, { ra = it }, placeholder = "gpio:set:18:HIGH", mono = true)
-        Button(enabled = running, onClick = { actions.run("ra", "Pravidlo přidáno", onDone = { rulesL.reload(); rn = ""; rt = ""; ra = "" }) { g.api.call("automation", "add_rule", rn, rt.trim(), ra.trim(), cls = UNSAFE_) } }) {
-            Icon(Icons.Default.Add, null); cz.rpicore.app.ui.components.Gap(); Text("Přidat pravidlo") }
+        Divider()
+        RuleForm(draft, commands, list, running, { draft = RuleDraft() }) { triggers, does ->
+            val d = draft
+            actions.run("ra", if (d.id == null) "Pravidlo přidáno" else "Pravidlo uloženo", onDone = { rulesL.reload(); draft = RuleDraft() }) {
+                if (d.id != null) g.api.call("automation", "update_rule", d.id, d.name, triggers, does, d.match, cls = IDEMP)
+                else if (offered != null) g.api.call("automation", "add_rule", d.name, triggers, does, d.match, cls = UNSAFE_)
+                else g.api.call("automation", "add_rule", d.name, triggers.firstOrNull().orEmpty(), does.firstOrNull().orEmpty(), cls = UNSAFE_)
+            }
+        }
     }
 
     var sn by remember { mutableStateOf("") }; var sp by remember { mutableStateOf("") }; var pull by remember { mutableStateOf("up") }; var ht by remember { mutableStateOf("1000") }
-    var s1 by remember { mutableStateOf("") }; var s2 by remember { mutableStateOf("") }; var s3 by remember { mutableStateOf("") }; var sh by remember { mutableStateOf("") }
+    var presses by remember { mutableStateOf(List(4) { CommandState() }) }
     SectionCard("Fyzická tlačítka", Icons.Default.GridView) {
         if (sws.isEmpty()) Empty("Žádná tlačítka")
         sws.forEach { s ->
             val id = s["id"].str
-            fun act(k: String) = s[k].str?.ifBlank { null }?.let { raw(it) } ?: "—"
+            fun act(k: String) = s[k].str?.ifBlank { null }?.let { raw(commands.say(RuleCommands.Kind.ACTION, it) ?: it) } ?: "—"
             ListRow("${raw(s["name"].str)} · GPIO ${s["pin"].str}",
-                "1×: ${act("on_single")} · 2×: ${act("on_double")} · 3×: ${act("on_triple")} · držet: ${act("on_hold")}", Icons.Default.RadioButtonChecked) {
+                "1×: ${act("on_single")} · 2×: ${act("on_double")} · 3×: ${act("on_triple")} · držet: ${act("on_hold")}", Icons.Default.RadioButtonChecked, lines = 8) {
                 Switch(s["enabled"].bool == true, { en -> actions.run("st:$id", refresh = false, onDone = { swL.reload() }) { g.api.call("automation", "toggle_switch", id, en, cls = IDEMP) } }, enabled = running)
                 SmallIconButton(Icons.Default.Delete, "Smazat", { confirm.ask("Smazat tlačítko?", raw(s["name"].str)) { actions.run("sd", "Smazáno", onDone = { swL.reload(); reload() }) { g.api.call("automation", "remove_switch", id, cls = IDEMP) } } })
             }
@@ -194,12 +208,11 @@ fun AutomationScreen() = ConfigModulePage("automation") { cfg, running, actions,
         Field("Název", sn, { sn = it }, placeholder = "Tlačítko u dveří"); Field("GPIO (BCM)", sp, { sp = it.filter(Char::isDigit) }, number = true)
         Choice("Zapojení", listOf("up" to "Pull-up (tlačítko na GND)", "down" to "Pull-down (na 3,3 V)"), pull) { pull = it }
         Field("Podržení (ms)", ht, { ht = it.filter(Char::isDigit) }, number = true)
-        Field("1× stisk", s1, { s1 = it }, placeholder = "module:fishfeeder:feed_now", mono = true); Field("2× stisk", s2, { s2 = it }, placeholder = "camera:toggle", mono = true)
-        Field("3× stisk", s3, { s3 = it }, mono = true); Field("Podržení", sh, { sh = it }, placeholder = "shell:…", mono = true)
+        listOf("1× stisk", "2× stisk", "3× stisk", "Podržení").forEachIndexed { n, label -> CommandField(label, RuleCommands.Kind.ACTION, commands, presses[n], list, "camera:toggle") }
         Button(enabled = running, onClick = {
             val p = sp.toIntOrNull()
             if (sn.isBlank() || p == null) { actions.toast("Vyplň název a pin"); return@Button }
-            actions.run("sa", "Tlačítko přidáno", onDone = { swL.reload(); sn = ""; sp = ""; s1 = ""; s2 = ""; s3 = ""; sh = "" }) { g.api.call("automation", "add_switch", sn, p, s1, s2, s3, sh, pull, ht.toIntOrNull() ?: 1000, cls = UNSAFE_) }
+            actions.run("sa", "Tlačítko přidáno", onDone = { swL.reload(); sn = ""; sp = ""; presses = List(4) { CommandState() } }) { g.api.call("automation", "add_switch", sn, p, *presses.map { it.command }.toTypedArray(), pull, ht.toIntOrNull() ?: 1000, cls = UNSAFE_) }
         }) { Icon(Icons.Default.Add, null); cz.rpicore.app.ui.components.Gap(); Text("Přidat tlačítko") }
     }
     confirm.Dialog()

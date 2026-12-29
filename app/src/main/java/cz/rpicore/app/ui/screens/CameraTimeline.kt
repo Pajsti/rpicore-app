@@ -49,18 +49,25 @@ import androidx.compose.ui.unit.dp
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.ByteArrayDataSource
-import androidx.media3.datasource.DataSource
+import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
+import androidx.media3.datasource.BaseDataSource
+import androidx.media3.datasource.DataSourceException
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.FileDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.source.SilenceMediaSource
 import cz.rpicore.app.*
 import cz.rpicore.app.core.i18n.I18n.raw
 import cz.rpicore.app.core.json.*
 import cz.rpicore.app.core.media.ClipFile
+import cz.rpicore.app.core.media.GrowingBytes
 import cz.rpicore.app.core.model.CamFiles
 import cz.rpicore.app.core.model.CamItem
+import cz.rpicore.app.core.net.RpiError
 import cz.rpicore.app.core.net.userMessage
 import cz.rpicore.app.ui.*
 import cz.rpicore.app.ui.components.*
@@ -89,6 +96,14 @@ private fun dayLabel(d: LocalDate): String {
     }
 }
 
+/**
+ * Kterým směrem se záznamy přehrávají samy: kdo si dvakrát po sobě pustí starší, tomu pojedou dál starší, po dvou
+ * novějších zase novější. Co se pustilo samo, se nepočítá.
+ */
+internal data class PlayOrder(val back: Boolean = false, private val last: Boolean? = null) {
+    fun step(back: Boolean) = PlayOrder(if (back == last) back else this.back, back)
+}
+
 /** Do jaké chvíle skočit (z oznámení „Pohyb zaznamenán“ → `camera@<ms>`). Spotřebuje se jednou. */
 object CameraFocus { var atMs by mutableStateOf<Long?>(null) }
 
@@ -111,6 +126,15 @@ fun RecordingsCard(reloadKey: Int, actions: Actions) {
     var day by remember { mutableStateOf<LocalDate?>(null) }
     var selected by remember { mutableStateOf<CamItem?>(null) }
     var zoomReq by remember { mutableIntStateOf(0) }
+    var order by remember { mutableStateOf(PlayOrder()) }
+    fun choose(to: CamItem) {
+        val from = selected
+        selected = to
+        if (from == null || from == to || !from.isVideo || !to.isVideo) return
+        val o = order.step(back = to.startMs < from.startMs)
+        if (o.back != order.back) actions.toast(if (o.back) "Teď se budou samy přehrávat starší záznamy" else "Teď se budou samy přehrávat novější záznamy")
+        order = o
+    }
     val confirm = rememberConfirm()
     // Přehrávač je nad seznamem; po výběru ze seznamu nebo z oznámení se na něj stránka posune.
     val playerView = remember { BringIntoViewRequester() }
@@ -123,7 +147,7 @@ fun RecordingsCard(reloadKey: Int, actions: Actions) {
         if (focus != null && items.isNotEmpty()) {
             val best = items.filter { it.isVideo }.minWithOrNull(compareBy({ it.distance(focus) }, { it.kind != CamItem.Kind.CLIP }))
                 ?: items.minByOrNull { kotlin.math.abs(it.startMs - focus) }
-            if (best != null) { day = best.day(); selected = best; zoomReq++; showReq++ }
+            if (best != null) { day = best.day(); selected = best; order = PlayOrder(); zoomReq++; showReq++ }
             CameraFocus.atMs = null
         } else if (day == null || day !in days) day = days.keys.firstOrNull()
     }
@@ -145,39 +169,35 @@ fun RecordingsCard(reloadKey: Int, actions: Actions) {
         }
         val dayItems = days[day].orEmpty()
         var playhead by remember { mutableStateOf<Long?>(null) }
-        DayTimeline(day ?: cz.rpicore.app.core.model.PiTime.today(), dayItems, selected, playhead, zoomReq) { selected = it }
+        DayTimeline(day ?: cz.rpicore.app.core.model.PiTime.today(), dayItems, selected, playhead, zoomReq) { choose(it) }
 
-        // Přednačíst 2 předchozí a 2 další záznamy (až když je stažený ten vybraný) → plynulé přepínání.
+        // Až bude vybraný záznam stažený celý, připravit 2 na každou stranu (nejdřív tam, kam se prochází) → plynulé přepínání.
         // Na mobilních datech podle nastavení pod obrazem kamery.
         val net by g.endpoints.state.collectAsStateWithLifecycle()
         val st by g.settings.flow.collectAsStateWithLifecycle()
         val low = net.net.mobile && st.mobileSaver
         val preload = if (net.net.mobile) st.mobilePreload else net.net.hasLan
-        LaunchedEffect(selected, low, preload) {
-            val sel = selected?.takeIf { it.isVideo } ?: return@LaunchedEffect
-            if (!preload) return@LaunchedEffect
-            val vids = dayItems.filter { it.isVideo }
-            val i = vids.indexOf(sel)
-            if (i < 0) return@LaunchedEffect
-            while (!g.hasClip(sel, low)) delay(500)
-            for (n in listOfNotNull(vids.getOrNull(i + 1), vids.getOrNull(i - 1), vids.getOrNull(i + 2), vids.getOrNull(i - 2))) {
-                if (n.size !in 1..MAX_PRELOAD || g.hasClip(n, low)) continue
-                val job = g.scope.launch { runCatching { g.loadClip(n, low) } }
-                // přepnutí právě na tenhle záznam stahování nepřeruší, přehrávač si na něj počká
-                try { job.join() } finally { if (selected != n) job.cancel() }
-            }
+        val vids = remember(dayItems) { dayItems.filter { it.isVideo } }
+        LaunchedEffect(selected, vids, low, preload, order.back) {
+            val i = vids.indexOf(selected)
+            val d = if (order.back) -1 else 1
+            g.clipQueue.then(if (!preload || i < 0) emptyList() else listOf(i + d, i + 2 * d, i - d, i - 2 * d)
+                .mapNotNull { vids.getOrNull(it) }.filter { it.size in 1..MAX_PRELOAD }.map { ClipKey(it, low) })
         }
 
         selected?.let { sel -> Column(Modifier.bringIntoViewRequester(playerView)) {
             if (sel.isVideo) RecordingPlayer(sel, low, onPosition = { playhead = it }, onEnded = {
-                // automaticky další záznam téhož dne
-                dayItems.firstOrNull { it.isVideo && it.startMs > sel.startMs }?.let { selected = it }
+                // automaticky sousední záznam téhož dne, tím směrem, kterým se prochází
+                (if (order.back) vids.lastOrNull { it.startMs < sel.startMs } else vids.firstOrNull { it.startMs > sel.startMs })?.let { selected = it }
             })
             else ServerImage(g.api.downloadPath(sel.path, true), Modifier.fillMaxWidth().aspectRatio(4 / 3f).clip(MaterialTheme.shapes.medium))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val prev = dayItems.lastOrNull { it.startMs < sel.startMs && (it.isVideo || dayItems.none { v -> v.isVideo }) }
                 val next = dayItems.firstOrNull { it.startMs > sel.startMs && (it.isVideo || dayItems.none { v -> v.isVideo }) }
-                IconButton(onClick = { prev?.let { selected = it } }, enabled = prev != null) { Icon(Icons.Default.SkipPrevious, "Předchozí") }
+                val auto = MaterialTheme.colorScheme.primary            // tímhle směrem se přehrává dál samo
+                IconButton(onClick = { prev?.let { choose(it) } }, enabled = prev != null) {
+                    Icon(Icons.Default.SkipPrevious, "Předchozí", tint = if (sel.isVideo && order.back && prev != null) auto else LocalContentColor.current)
+                }
                 Column(Modifier.weight(1f)) {
                     Text("${sel.kind.label} · ${sel.atMs.local().format(HMS)}", style = MaterialTheme.typography.titleSmall)
                     Text(listOfNotNull(sel.takeIf { it.isVideo }?.let { "${it.durationMs / 1000} s" }, dec(sel.sizeStr).ifBlank { null }).joinToString(" · "),
@@ -188,7 +208,9 @@ fun RecordingsCard(reloadKey: Int, actions: Actions) {
                         g.api.deleteFile(sel.path)
                         if (sel.isVideo) CamFiles.snapshotFor(sel, dayItems.filter { !it.isVideo })?.let { g.api.deleteFile(it.path) }
                     } } }) { Icon(Icons.Default.Delete, "Smazat") }
-                IconButton(onClick = { next?.let { selected = it } }, enabled = next != null) { Icon(Icons.Default.SkipNext, "Další") }
+                IconButton(onClick = { next?.let { choose(it) } }, enabled = next != null) {
+                    Icon(Icons.Default.SkipNext, "Další", tint = if (sel.isVideo && !order.back && next != null) auto else LocalContentColor.current)
+                }
             }
             ExportRow(sel, low, actions)
         } }
@@ -205,7 +227,7 @@ fun RecordingsCard(reloadKey: Int, actions: Actions) {
             val thumb = if (it0.isVideo) CamFiles.snapshotFor(it0, dayItems.filter { s -> !s.isVideo }) else it0
             ListRow("${it0.atMs.local().format(HM)} · ${it0.kind.label}",
                 if (it0.isVideo) "${it0.durationMs / 1000} s · ${dec(it0.sizeStr)}" else dec(it0.sizeStr),
-                if (it0.isVideo) Icons.Default.PlayCircle else Icons.Default.Image, onClick = { selected = it0; showReq++ },
+                if (it0.isVideo) Icons.Default.PlayCircle else Icons.Default.Image, onClick = { choose(it0); showReq++ },
                 leading = thumb?.let { t -> { ServerImage(g.api.downloadPath(t.path, true), Modifier.size(64.dp, 48.dp).clip(MaterialTheme.shapes.small), contentScale = ContentScale.Crop) } }) {
                 if (it0 == selected) Icon(Icons.Default.GraphicEq, "Přehrává se", tint = MaterialTheme.colorScheme.primary)
             }
@@ -416,46 +438,60 @@ private fun fmtSpan(ms: Long): String = when {
 private fun RecordingPlayer(item: CamItem, low: Boolean, onPosition: (Long?) -> Unit, onEnded: () -> Unit) {
     val g = LocalGraph.current
     val ctx = LocalContext.current
-    var opened by remember(item.path) { mutableStateOf<ClipFile?>(null) }
-    var error by remember(item.path) { mutableStateOf<String?>(null) }
     var allowBig by remember(item.path) { mutableStateOf(item.size in 1..MAX_INLINE) }
-    LaunchedEffect(item.path, allowBig) {
-        if (!allowBig) return@LaunchedEffect
-        runCatching { val f = g.loadClip(item, low, orFull = true); withContext(Dispatchers.IO) { ClipFile(f) } }
-            .onSuccess { opened = it }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; error = it.message ?: "Chyba" }
-    }
-    DisposableEffect(item.path) { onDispose { opened?.close(); g.leaveClip(item) } }
-    val box = Modifier.fillMaxWidth().aspectRatio(4 / 3f).clip(MaterialTheme.shapes.medium).background(Color.Black)
-    when {
-        error != null -> { Box(box, contentAlignment = Alignment.Center) { CamMessage("Záznam nejde načíst: $error", onBlack = true) }; return }
-        !allowBig -> { Box(box, contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                CamMessage("Velký záznam (${dec(item.sizeStr)})", onBlack = true)
-                Button(onClick = { allowBig = true }) { Text("Načíst a přehrát") }
-            } }; return }
-        opened == null -> { Box(box, contentAlignment = Alignment.Center) { CircularProgressIndicator() }; return }
-    }
-    val clip = opened!!
-    val player = remember(clip) {
-        ExoPlayer.Builder(ctx).build().apply {
-            // Celé MKV ExoPlayer přetáčet neumí (vždy skočí na začátek), samotné MP3 nebo ticho ano.
-            setMediaSource(when {
-                clip.otherAudio -> ProgressiveMediaSource.Factory(FileDataSource.Factory()).createMediaSource(MediaItem.fromUri(android.net.Uri.fromFile(clip.file)))
-                clip.audio.isNotEmpty() -> ProgressiveMediaSource.Factory(DataSource.Factory { ByteArrayDataSource(clip.audio) }).createMediaSource(MediaItem.fromUri("rpicore://${item.name}"))
-                else -> SilenceMediaSource.Factory().setDurationUs(clip.durationMs.coerceAtLeast(1) * 1000).createMediaSource()
-            })
-            prepare(); playWhenReady = true
+    var attempt by remember(item.path) { mutableIntStateOf(0) }
+    // Přehrává se, už když se záznam teprve stahuje.
+    val file = remember(item.path, allowBig, attempt) { if (allowBig) g.clipQueue.open(ClipKey(item, low)) else null }
+    val clip = remember(file) { file?.let { ClipFile(it) } }
+    var sound by remember(clip) { mutableStateOf<ClipFile.Sound?>(null) }
+    var failed by remember(clip) { mutableStateOf<String?>(null) }
+    LaunchedEffect(clip) {
+        if (clip == null) return@LaunchedEffect
+        val all = launch(Dispatchers.IO) { clip.load { isActive } }
+        sound = clip.begin()
+        all.join()
+        if (clip.error != null || clip.size == 0) failed = when (val e = clip.error) {
+            null -> "soubor nejde přečíst"
+            is RpiError.Timeout -> "Spojení se přerušilo"
+            else -> e.userMessage()
         }
     }
-    var playing by remember(player) { mutableStateOf(true) }
+    DisposableEffect(clip) { onDispose { clip?.close(); file?.let { g.clipQueue.close(it) }; g.leaveClip(item) } }
+    val box = Modifier.fillMaxWidth().aspectRatio(4 / 3f).clip(MaterialTheme.shapes.medium).background(Color.Black)
+    if (clip == null || sound == null) {
+        Box(box, contentAlignment = Alignment.Center) {
+            if (clip != null && failed == null) CircularProgressIndicator()
+            else Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CamMessage(failed?.let { "Záznam nejde načíst: $it" } ?: "Velký záznam (${dec(item.sizeStr)})", onBlack = true)
+                if (clip == null) Button(onClick = { allowBig = true }) { Text("Načíst a přehrát") } else Button(onClick = { attempt++ }) { Text("Zkusit znovu") }
+            }
+        }
+        return
+    }
+    val player = remember(clip) {
+        ExoPlayer.Builder(ctx).setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(15_000, 50_000, 300, 500).build()).build().apply {
+            // Celé MKV ExoPlayer přetáčet neumí (vždy skočí na začátek), samotné MP3 nebo ticho ano.
+            setMediaSource(when (sound!!) {
+                ClipFile.Sound.OTHER -> ProgressiveMediaSource.Factory(FileDataSource.Factory()).createMediaSource(MediaItem.fromUri(android.net.Uri.fromFile(clip.file)))
+                ClipFile.Sound.MP3 -> ProgressiveMediaSource.Factory({ ClipSound(clip.sound) }, DefaultExtractorsFactory().setConstantBitrateSeekingAlwaysEnabled(true))
+                    .createMediaSource(MediaItem.fromUri("rpicore://${item.name}"))
+                ClipFile.Sound.NONE -> SilenceMediaSource.Factory().setDurationUs(clip.durationMs.let { if (it > 0) it else item.durationMs }.coerceAtLeast(1) * 1000).createMediaSource()
+            })
+            prepare()
+        }
+    }
+    var want by remember(player) { mutableStateOf(true) }           // má to hrát…
+    var enough by remember(player) { mutableStateOf(false) }        // …a je z čeho
+    var atEnd by remember(player) { mutableStateOf(false) }
+    val playing = want && !atEnd
     var pos by remember(player) { mutableLongStateOf(0L) }
     var dur by remember(player) { mutableLongStateOf(item.durationMs) }
     var img by remember(player) { mutableStateOf<ImageBitmap?>(null) }
     var frame by remember(player) { mutableIntStateOf(0) }
+    val ended by rememberUpdatedState(onEnded)
     DisposableEffect(player) {
         val l = object : Player.Listener {
-            override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
-            override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED) onEnded() }
+            override fun onPlaybackStateChanged(state: Int) { atEnd = state == Player.STATE_ENDED; if (atEnd && clip.error == null) ended() }
         }
         player.addListener(l)
         onDispose { player.removeListener(l); player.release(); onPosition(null) }
@@ -465,10 +501,12 @@ private fun RecordingPlayer(item: CamItem, low: Boolean, onPosition: (Long?) -> 
         var shown = -1
         while (isActive) {
             pos = player.currentPosition
-            if (player.duration > 0) dur = player.duration
+            dur = if (clip.complete && player.duration > 0) player.duration else maxOf(clip.durationMs, item.durationMs)
+            enough = clip.complete || ClipFile.enough(pos, clip.loadedMs, dur, clip.loadingMs, enough)
+            player.playWhenReady = want && enough
             onPosition(item.startMs + pos)
-            val idx = clip.times.binarySearch(pos).let { if (it >= 0) it else (-it - 2).coerceAtLeast(0) }
-            if (idx != shown && idx < clip.size) {
+            val idx = clip.indexAt(pos)
+            if (idx != shown) {
                 shown = idx
                 withContext(Dispatchers.IO) { clip.jpeg(idx)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }?.asImageBitmap() }?.let { img = it; frame = idx }
             }
@@ -484,6 +522,7 @@ private fun RecordingPlayer(item: CamItem, low: Boolean, onPosition: (Long?) -> 
     LaunchedEffect(player, showMotion, cam.data, cam.error) {
         moves.clear(); searched = 0f
         if (!showMotion || (cam.data == null && cam.error == null)) return@LaunchedEffect
+        while (!clip.complete) delay(200)
         withContext(Dispatchers.Default) {
             findMotion(clip, Zone.parse(cam.data?.get("zones")), cam.data?.get("sensitivity").double ?: 25.0) { i, m ->
                 ensureActive()
@@ -495,14 +534,14 @@ private fun RecordingPlayer(item: CamItem, low: Boolean, onPosition: (Long?) -> 
     }
     // Zvýraznění po posledním pohybu chvíli zůstane, ať neproblikává.
     val motion by remember(player) { derivedStateOf {
-        val since = (clip.times.getOrNull(frame) ?: 0L) - MOTION_HOLD_MS
-        (frame downTo 0).asSequence().takeWhile { it < clip.size && clip.times[it] >= since }.firstNotNullOfOrNull { moves[it] }
+        val since = clip.time(frame) - MOTION_HOLD_MS
+        (frame downTo 0).asSequence().takeWhile { clip.time(it) >= since }.firstNotNullOfOrNull { moves[it] }
     } }
     // Zoom obrazu: roztažení prsty (až 8×), posun tažením, dvojklep = přiblížit / zpět.
     var zScale by remember(player) { mutableFloatStateOf(1f) }
     var zOff by remember(player) { mutableStateOf(Offset.Zero) }
     fun clampOff(o: Offset, sc: Float, w: Float, h: Float) = Offset(o.x.coerceIn(-w * (sc - 1) / 2, w * (sc - 1) / 2), o.y.coerceIn(-h * (sc - 1) / 2, h * (sc - 1) / 2))
-    fun toggle() { if (player.isPlaying) player.pause() else { if (player.playbackState == Player.STATE_ENDED) player.seekTo(0); player.play() } }
+    fun toggle() { if (atEnd) { player.seekTo(0); want = true } else want = !want }
     Box(box
         .pointerInput(player) {
             awaitEachGesture {
@@ -531,7 +570,8 @@ private fun RecordingPlayer(item: CamItem, low: Boolean, onPosition: (Long?) -> 
                 Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                 motion?.let { m -> Canvas(Modifier.fillMaxSize()) { drawMotion(m, it.width.toFloat() / it.height) } }
             }
-        } ?: CircularProgressIndicator()
+        }
+        if (img == null || playing && !enough) CircularProgressIndicator()
         if (zScale > 1.01f) Text("${"%.1f".format(zScale)}×", Modifier.align(Alignment.TopEnd).padding(8.dp)
             .background(Color.Black.copy(alpha = .55f), MaterialTheme.shapes.small).padding(horizontal = 6.dp, vertical = 2.dp),
             color = Color.White, style = MaterialTheme.typography.labelMedium)
@@ -551,12 +591,18 @@ private fun RecordingPlayer(item: CamItem, low: Boolean, onPosition: (Long?) -> 
             if (showMotion) Canvas(Modifier.fillMaxWidth().height(5.dp)) {
                 val w = 3.dp.toPx()
                 moves.keys.forEach { i ->
-                    val x = clip.times[i].toFloat() / dur.coerceAtLeast(1) * size.width
+                    val x = clip.time(i).toFloat() / dur.coerceAtLeast(1) * size.width
                     drawRect(MotionColor, Offset((x - w / 2).coerceIn(0f, size.width - w), 0f), Size(w, size.height))
                 }
             }
         }
         Text("${mmss(pos / 1000.0)} / ${mmss(dur / 1000.0)}", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
+    }
+    failed?.let {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Záznam se nenačetl celý: $it", Modifier.weight(1f), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = { attempt++ }) { Text("Zkusit znovu") }
+        }
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         FilterChip(showMotion, { showMotion = !showMotion; prefs.edit().putBoolean("clip_motion", showMotion).apply() }, { Text("Ukázat pohyb") },
@@ -568,6 +614,29 @@ private fun RecordingPlayer(item: CamItem, low: Boolean, onPosition: (Long?) -> 
             else -> "Teď se nic nehýbe"
         }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+}
+
+/** Zvuk záznamu pro ExoPlayer; na to, co se ještě nestáhlo, čeká. */
+@OptIn(UnstableApi::class)
+private class ClipSound(private val sound: GrowingBytes) : BaseDataSource(false) {
+    private var from: DataSpec? = null
+    private var at = 0
+    override fun open(spec: DataSpec): Long {
+        transferInitializing(spec)
+        if (sound.complete && spec.position > sound.size) throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
+        from = spec; at = spec.position.toInt()
+        transferStarted(spec)
+        return if (sound.complete) (sound.size - at).toLong() else C.LENGTH_UNSET.toLong()
+    }
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        val n = try { sound.read(at, buffer, offset, length) } catch (e: InterruptedException) { throw java.io.InterruptedIOException() }
+        if (n < 0) return C.RESULT_END_OF_INPUT
+        at += n; bytesTransferred(n)
+        return n
+    }
+    override fun getUri() = from?.uri
+    override fun close() { if (from != null) { from = null; transferEnded() } }
 }
 
 private const val MAX_INLINE = 60L * 1024 * 1024

@@ -36,22 +36,24 @@ a historie krmení.
 - **Na mobilních datech** se hned pod obrazem ukáže krátké nastavení, na začátku je obojí zapnuté:
   - **Šetřit data**: obraz a záznamy v trochu nižší kvalitě, asi čtvrtina dat (potřebuje server z prosince 2026
     nebo novější).
-  - **Přednačítat záznamy**: předem stáhne 2 předchozí a 2 další záznamy.
+  - **Přednačítat záznamy**: předem stáhne 2 předchozí a 2 další záznamy, vždy až po tom, který si pustíš.
 - **Detekce pohybu → Oblasti detekce**: v obraze kamery obtáhni místa, která se mají hlídat, nebo naopak vynechat.
-- **Obraz**: ostření, expozice, jas, kontrast a frekvence sítě (v Evropě 50 Hz). **Datum a čas v obraze** je přidá
-  do proužku dole přímo v obraze, takže budou i ve snímcích a záznamech.
+- **Obraz**: ostření, expozice, jas, kontrast a frekvence sítě (v Evropě 50 Hz). **Datum a čas v obraze** přidá
+  vlevo dolů přímo do obrazu štítek, takže bude i ve snímcích a záznamech.
 - **Časová osa záznamů**: vyber den. Na ose jsou úseky s pohybem a snímky.
   - Přiblížení prsty (od celého dne až po 2 minuty), posun tažením, tlačítka **+**, **−** a
     **celý den**.
-  - Klepnutí na úsek přehraje klip přímo v aplikaci. Dvojklep nebo roztažení prsty přiblíží
-    video až 8×.
+  - Klepnutí na úsek přehraje klip přímo v aplikaci, hraje už během stahování. Dvojklep nebo roztažení prsty
+    přiblíží video až 8×.
+  - Po dohrání začne sám další záznam téhož dne. Když si dvakrát po sobě pustíš starší, budou samy pokračovat
+    starší, po dvou novějších zase novější. Směr poznáš podle barevné šipky pod videem.
   - **Ukázat pohyb** pod videem vyznačí v obraze místa, kde se něco hýbe, a na posuvníku chvíle, kdy se to
     stalo. Kreslí to jen aplikace, soubor se nemění. Počítá se podle současných oblastí a citlivosti detekce.
   - **Stáhnout** uloží záznam do galerie telefonu (složka RPIcore), **Sdílet** ho pošle do jiné aplikace. Telefon ho přitom
     převede na běžné MP4 se zvukem, protože formát kamery jiné aplikace nepřehrají. U videa se nejdřív
     zeptá na kvalitu: **Původní**, **Střední** (asi poloviční soubor), nebo **Malá** (menší obraz, hodí se do zpráv).
     Jde to i se snímky, ty se uloží rovnou.
-  - Na pozadí se stahují 2 předchozí a 2 další klipy, takže přepnutí je hned.
+  - Až je puštěný klip stažený, připraví se na pozadí 2 předchozí a 2 další, takže přepnutí je hned.
   - Stažené klipy jsou jen dočasné: smažou se asi 15 minut po odchodu z aplikace a nezaberou víc než 150 MB.
 - **Log pohybu** ukazuje posledních 5 událostí; **Zobrazit více** načte další.
 
@@ -67,6 +69,8 @@ a historie krmení.
 ### Více
 - **Domácnost / Síť / Nástroje**: automatizace a fyzická tlačítka, Pi-hole, úložiště, tunel,
   Tailscale, logy, terminál.
+- **Domácnost → Automatizace**: pravidlo může mít víc podmínek a víc akcí. Začni psát, co chceš (třeba `pohyb`
+  nebo `klip`), a vyber z nabídky pod polem, nebo si celý seznam otevři šipkou. Klepnutím pravidlo upravíš.
 - **Server**:
   - Restart nebo zastavení RPIcore, restart nebo vypnutí RPi. Každá akce se nejdřív zeptá.
   - **Ventilátor (rpifan)**.

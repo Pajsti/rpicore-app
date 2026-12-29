@@ -52,6 +52,16 @@ class ClipCache(private val dir: File, private val maxBytes: Long, private val t
         }
     }
 
+    /** Jako [load], ale klip jde číst z [to], už když se teprve stahuje. */
+    suspend fun load(path: String, size: Long, to: GrowingFile, fetch: suspend (GrowingFile) -> Unit): File =
+        load(path, size) { part ->
+            to.start(part, file(path, size))
+            try { fetch(to) } finally { to.stop() }
+        }.also(to::finish)
+
+    /** Už stažený klip. */
+    fun find(path: String, size: Long): File? = file(path, size).takeIf { it.isFile }?.also { it.setLastModified(System.currentTimeMillis()) }
+
     /** Klip opuštěn → čas do smazání běží od teď. */
     fun touch(path: String, size: Long) { file(path, size).takeIf { it.isFile }?.setLastModified(System.currentTimeMillis()) }
 

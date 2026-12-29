@@ -160,6 +160,18 @@ class TestCall(Base):
         second = self.c.call("fishfeeder", "feed_now")[1]["result"]   # the case retry must never create
         self.assertEqual(second, {"ok": False, "error": "Krmení už běží"})
 
+    def test_rules_with_more_conditions_and_actions(self):
+        call = lambda m, *a: self.c.call("automation", m, list(a))[1]
+        self.assertIn("camera:away", [x["cmd"] for x in call("rule_commands")["result"]["actions"]])
+        rule = call("add_rule", "Ráno", ["time:7:00", "day:mon-fri"], ["camera:home"], "all")["result"]
+        self.assertTrue(call("update_rule", rule["id"], "Ráno", ["time:6:30"], ["camera:home", "module:fishfeeder:feed_now"], "all")["ok"])
+        self.assertFalse(call("add_rule", "", "time:7:00", "camera:home")["ok"])
+        self.assertTrue(call("toggle_rule", rule["id"], False)["ok"])
+        got, = call("list_rules")["result"]
+        self.assertEqual((got["id"], got["triggers"], len(got["actions"]), got["enabled"]), (rule["id"], ["time:6:30"], 2, False))
+        self.assertTrue(call("remove_rule", rule["id"])["ok"])
+        self.assertEqual(call("list_rules")["result"], [])
+
     def test_camera_status_leaks_stream_token(self):
         r = self.c.call("camera", "get_status_info")[1]["result"]
         self.assertIn("stream_token", r)                   # client must redact/ignore this

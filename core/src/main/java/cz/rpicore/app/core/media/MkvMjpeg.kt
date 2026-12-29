@@ -21,6 +21,8 @@ class MkvMjpegReader(private val src: BufferedSource, private val keepAudio: Boo
     /** Čas nejpozdějšího dosud přečteného bloku (obraz i zvuk). */
     var lastMs = 0L; private set
     private var audioTrack: Long? = null
+    /** V souboru je zvuk jako MP3 (jeho data můžou přijít později). */
+    val hasMp3 get() = audioTrack != null
     private var timecodeScale = 1_000_000L      // ns na jednotku
     private var videoTrack: Long? = null
     private var entryNum: Long? = null

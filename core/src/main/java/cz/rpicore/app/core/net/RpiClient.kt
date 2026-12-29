@@ -1,5 +1,6 @@
 package cz.rpicore.app.core.net
 
+import cz.rpicore.app.core.media.GrowingFile
 import cz.rpicore.app.core.json.RpiJson
 import cz.rpicore.app.core.json.bool
 import cz.rpicore.app.core.json.get
@@ -133,26 +134,42 @@ class RpiClient(
      * Záznam v menší kvalitě vzniká až při stahování a délku nemá předem; že dorazil celý, se pozná podle
      * značky na konci.
      */
-    suspend fun download(path: String, to: java.io.File) {
-        val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
-        exec(path, RequestClass.READ, null, { url -> Request.Builder().url(url).get() }) { r ->
+    suspend fun download(path: String, to: GrowingFile) = closing(http) { client ->
+        exec(path, RequestClass.READ, null, { url -> Request.Builder().url(url).get() }, client) { r ->
             if (r.header("Content-Type").orEmpty().startsWith("application/json")) {
                 checkOk(parseJson(r, path)); throw RpiError.Protocol("místo souboru přišla jiná odpověď")
             }
+            to.attempt(r.body.contentLength())
             var tail = ByteArray(0)
-            to.outputStream().use { out ->
-                val input = r.body.byteStream()
-                val buf = ByteArray(64 * 1024)
-                while (true) {
-                    if (job?.isActive == false) throw kotlinx.coroutines.CancellationException("stahování zrušeno")
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    out.write(buf, 0, n)
-                    tail = (tail + buf.copyOfRange((n - CLIP_END.size).coerceAtLeast(0), n)).let { it.copyOfRange((it.size - CLIP_END.size).coerceAtLeast(0), it.size) }
-                }
+            val input = r.body.byteStream()
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                to.write(buf, n)
+                tail = (tail + buf.copyOfRange((n - CLIP_END.size).coerceAtLeast(0), n)).let { it.copyOfRange((it.size - CLIP_END.size).coerceAtLeast(0), it.size) }
             }
-            if (r.body.contentLength() < 0 && !tail.contentEquals(CLIP_END)) throw java.io.EOFException("konec chybí, přišlo ${to.length()} B")
+            if (r.body.contentLength() < 0 && !tail.contentEquals(CLIP_END)) throw java.io.EOFException("konec chybí, přišlo ${to.length} B")
         }
+    }
+
+    suspend fun download(path: String, to: java.io.File) = GrowingFile().let { f ->
+        f.start(to, to)
+        try { download(path, f) } finally { f.stop() }
+    }
+
+    /**
+     * Zrušení korutiny (konec hlídání, odchod z obrazovky, přepnutí na jiný záznam) spojení hned zavře – čekající čtení
+     * by samo o zrušení nevědělo.
+     */
+    private suspend fun <T> closing(client: OkHttpClient, work: suspend (OkHttpClient) -> T): T = coroutineScope {
+        val open = AtomicReference<Call?>()
+        val c = client.newBuilder().addInterceptor { chain -> open.set(chain.call()); chain.proceed(chain.request()) }.build()
+        val closer = launch(Dispatchers.IO, CoroutineStart.UNDISPATCHED) { try { awaitCancellation() } finally { open.get()?.cancel() } }
+        try { work(c) } catch (e: Exception) {
+            ensureActive() // přerušené čtení po zrušení není chyba spojení
+            throw e
+        } finally { closer.cancel() }
     }
 
     /**
@@ -169,16 +186,11 @@ class RpiClient(
     class RawResponse(val code: Int, val contentType: String?, val body: ByteArray)
 
     /**
-     * Dlouhý stream (MJPEG, SSE). [read] odpověď čte mimo hlavní vlákno. Zrušení korutiny (konec hlídání, odchod
-     * z obrazovky) spojení hned zavře – čekající čtení by samo o zrušení nevědělo a stream by běžel dál.
+     * Dlouhý stream (MJPEG, SSE). [read] odpověď čte mimo hlavní vlákno, zrušení korutiny ho hned ukončí.
      * Reconnect si streamy řídí samy. [readTimeoutMs] 0 = bez limitu.
      */
-    suspend fun <T> stream(path: String, readTimeoutMs: Long = 0, headers: Map<String, String> = emptyMap(), read: suspend (Response) -> T): T = coroutineScope {
-        val open = AtomicReference<Call?>()
-        val client = http.newBuilder().readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
-            .addInterceptor { chain -> open.set(chain.call()); chain.proceed(chain.request()) }.build()
-        val closer = launch(Dispatchers.IO, CoroutineStart.UNDISPATCHED) { try { awaitCancellation() } finally { open.get()?.cancel() } }
-        try {
+    suspend fun <T> stream(path: String, readTimeoutMs: Long = 0, headers: Map<String, String> = emptyMap(), read: suspend (Response) -> T): T =
+        closing(http.newBuilder().readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS).build()) { client ->
             withContext(Dispatchers.IO) {
                 exec(path, RequestClass.READ, null, { url ->
                     Request.Builder().url(url).get().apply { headers.forEach { (k, v) -> header(k, v) } }
@@ -190,11 +202,7 @@ class RpiClient(
                     r
                 }.use { read(it) }
             }
-        } catch (e: Exception) {
-            ensureActive() // přerušené čtení po zrušení není chyba spojení
-            throw e
-        } finally { closer.cancel() }
-    }
+        }
 
     /** Ruční přihlášení z UI. Při úspěchu uloží heslo. */
     suspend fun login(password: String) {

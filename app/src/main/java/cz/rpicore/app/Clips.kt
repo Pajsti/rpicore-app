@@ -10,6 +10,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
+import cz.rpicore.app.core.media.ClipQueue
 import cz.rpicore.app.core.model.CamItem
 import cz.rpicore.app.core.net.RpiError
 import kotlinx.coroutines.Dispatchers
@@ -21,8 +22,17 @@ import java.util.concurrent.TimeUnit
 
 private const val LOW = "#low"
 
-/** Je záznam v telefonu? Stažená původní kvalita poslouží i tam, kde by se jinak stahovala menší. */
-fun AppGraph.hasClip(c: CamItem, low: Boolean) = clips.has(c.path, c.size) || low && clips.has(c.path + LOW, c.size)
+/** Záznam a jestli ho stáhnout v menší kvalitě. */
+data class ClipKey(val item: CamItem, val low: Boolean)
+
+/** Fronta stahování pro přehrávač: nejdřív to, na co se někdo dívá. Stažená původní kvalita poslouží i místo menší. */
+fun AppGraph.clipQueue() = ClipQueue<ClipKey>(scope,
+    there = { (c, low) -> clips.find(c.path, c.size) ?: if (low) clips.find(c.path + LOW, c.size) else null },
+    fetch = { (c, low), to, watched ->
+        suspend fun load(small: Boolean) = clips.load(if (small) c.path + LOW else c.path, c.size, to) { client.download(api.downloadPath(c.path, true, small), it) }
+        // když menší kvalitu server připravit neumí a někdo se dívá, stáhne se původní
+        try { load(low) } catch (e: RpiError.Timeout) { if (low && watched()) load(false) else throw e }
+    })
 
 /** [orFull]: když menší kvalitu server připravit neumí, stáhne se původní. */
 suspend fun AppGraph.loadClip(c: CamItem, low: Boolean, orFull: Boolean = false): File {

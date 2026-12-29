@@ -235,7 +235,7 @@ private fun ImageCard(cfg: JsonObject, i: JsonObject?, actions: Actions) {
         SectionCard("Obraz", Icons.Default.Tune) {
             if (stamp != null) {
                 ToggleRow("Datum a čas v obraze", stampOn.value, { on -> actions.save(stampOn, on) { g.api.setConfig("camera", mapOf("timestamp" to it)) } },
-                    "Proužek dole přímo v obraze, takže je i ve snímcích a záznamech. Zakryje spodních 5 % obrazu.")
+                    "Štítek vlevo dole přímo v obraze, takže je i ve snímcích a záznamech.")
                 if (stampOn.value && stamp["supported"].bool == false) Note("Do obrazu téhle kamery se datum a čas vložit nedá.", NoteKind.WARN)
             }
             d["error"].str?.let { Note(it, NoteKind.ERR) }

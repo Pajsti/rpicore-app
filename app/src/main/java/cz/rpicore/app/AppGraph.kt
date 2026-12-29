@@ -51,6 +51,7 @@ class AppGraph(val context: Context) {
     val clips = cz.rpicore.app.core.media.ClipCache(java.io.File(context.cacheDir, "clips"), maxBytes = 150L * 1024 * 1024,
             ttlMs = ClipCleanup.KEEP_MIN * 60_000)
         .also { c -> scope.launch(Dispatchers.IO) { c.prune() } }
+    val clipQueue = clipQueue()
     val exports = Exports(this).also { e -> scope.launch(Dispatchers.IO) { e.prune() } }
     val server = ServerRepository(client, scope)
     val eventStore = EventStore(context)

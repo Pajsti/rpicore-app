@@ -41,22 +41,26 @@ pulse timing and the feeding history.
 - **On mobile data** a short setting appears right under the picture; both switches start turned on:
   - **Šetřit data** (save data): picture and recordings in slightly lower quality, about a quarter of the data
     (needs a server from December 2026 or newer).
-  - **Přednačítat záznamy** (preload recordings): downloads the 2 previous and 2 next recordings ahead.
+  - **Přednačítat záznamy** (preload recordings): downloads the 2 previous and 2 next recordings ahead, always after
+    the one you play.
 - **Detekce pohybu → Oblasti detekce** (detection zones): draw around places to watch (*Hlídat*) or ignore
   (*Nehlídat*) in the camera picture.
 - **Obraz** (picture): focus, exposure, brightness, contrast and mains frequency (50 Hz in Europe). **Datum a čas v
-  obraze** (date and time in the picture) adds them in a strip at the bottom, so snapshots and recordings have them too.
+  obraze** (date and time in the picture) adds a label at the bottom left, so snapshots and recordings have it too.
 - **Timeline of recordings**: pick a day. The timeline shows stretches with motion, and snapshots.
   - Pinch to zoom (from the whole day down to 2 minutes), drag to move, or use **+**, **−** and
     **celý den** (whole day).
-  - Tap a stretch to play the clip inside the app. Double-tap or pinch the video to zoom up to 8×.
+  - Tap a stretch to play the clip inside the app; it plays while it's still downloading. Double-tap or pinch the
+    video to zoom up to 8×.
+  - When it ends, the next recording of that day starts. Go to an older one twice in a row and older ones will
+    follow; two newer ones switch it back. The coloured arrow under the video shows the direction.
   - **Ukázat pohyb** (show motion) under the video marks the places that move in the picture, and the moments
     on the slider. Only the app draws it, the file stays as it is. It uses the current zones and sensitivity.
   - **Stáhnout** (download) saves the recording to the phone's gallery (folder RPIcore), **Sdílet** (share) sends it to
     another app. The phone converts it to an ordinary MP4 with sound, because other apps can't play the camera's format.
     For a video it asks for the quality first: **Původní** (original), **Střední** (medium, about half the file) or
     **Malá** (small, a smaller picture that suits messages). It works for snapshots too, those are saved right away.
-  - The 2 previous and 2 next clips download in the background, so switching is instant.
+  - Once the clip you play is downloaded, the 2 previous and 2 next follow in the background, so switching is instant.
   - Downloaded clips are only temporary: they are deleted about 15 minutes after you leave the app and never take
     more than 150 MB.
 - **Log pohybu** (motion log) shows the last 5 events; **Zobrazit více** (show more) loads more.
@@ -73,6 +77,9 @@ pulse timing and the feeding history.
 ### Více (More)
 - **Domácnost / Síť / Nástroje** (home / network / tools): automation and physical buttons,
   Pi-hole, storage, tunnel, Tailscale, logs, terminal.
+- **Domácnost → Automatizace** (home → automation): a rule can have several conditions and several actions. Start
+  typing what you want (such as `motion` or `clip`) and pick from the list under the field, or open the whole list with
+  the arrow. Tap a rule to edit it.
 - **Server**:
   - Restart or stop RPIcore, restart or power off the Pi. Each action asks first.
   - **Ventilátor (rpifan)**: the fan.

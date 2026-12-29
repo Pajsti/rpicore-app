@@ -49,6 +49,23 @@ CAMERA_PERMS = {"get_mode": "view_stream", "get_status_info": "view_stream",
                 "speakers": "config", "speaker_test": "config"}
 SPEAKERS = [{"id": "bluez_output.AA_BB_CC_DD_EE_FF.1", "name": "JBL Flip", "kind": "bluetooth", "connected": True},
             {"id": "alsa_output.usb-Fake_DAC-00.analog-stereo", "name": "USB DAC", "kind": "usb", "connected": False}]
+# A part of the server's list (server/rpicore/modules/automation/commands.py), enough to try the rule editor.
+RULE_COMMANDS = {
+    "conditions": [
+        {"group": "Čas", "cmd": "time:{7:00}", "name": "V určitý čas", "say": "je %s"},
+        {"group": "Čas", "cmd": "between:{22:00-6:00}", "name": "V určité době, třeba v noci (od–do)", "say": "je mezi %s"},
+        {"group": "Čas", "cmd": "day:mon-fri", "name": "Je všední den"},
+        {"group": "Kamera", "cmd": "event:camera.motion", "name": "Kamera zachytí pohyb"},
+        {"group": "Krmítko", "cmd": "event:fishfeeder.started", "name": "Začne krmení"},
+    ],
+    "actions": [
+        {"group": "Kamera", "cmd": "camera:away", "name": "Přepnout kameru na Pryč"},
+        {"group": "Kamera", "cmd": "camera:home", "name": "Přepnout kameru na Doma"},
+        {"group": "Kamera", "cmd": "camera:clip:{60}", "name": "Uložit klip dlouhý tolik sekund", "say": "uložit klip dlouhý %s s"},
+        {"group": "Krmítko", "cmd": "module:fishfeeder:feed_now", "name": "Nakrmit"},
+        {"group": "Hudba", "cmd": "module:media:play_radio:Radio Paradise", "name": "Pustit rádio %s", "value": "Radio Paradise"},
+    ],
+}
 BLOCKED = {"start", "stop", "restart", "load", "unload", "configure"}
 COOKIE = "rpicore_sess"
 
@@ -123,12 +140,14 @@ class State:
         self.zones = []
         self.stamp = False
         self.speaker = ""               # "" = automatic
+        self.rules = []
+        self.switches = []
         self.voice = {"id": "", "since": 0.0, "bytes": 0, "peak": 0, "pieces": 0}
         self.controls = {"focus_auto": True, "focus": 0, "exposure_auto": True, "exposure": 156,
                          "brightness": 0, "contrast": 128, "power_line": 50}
         self.modules = {n: {"status": "running", "version": "1.0.0", "description": n,
                             "config": {"auto_start": True}}
-                        for n in ("utility", "webui", "media", "camera", "fishfeeder")}
+                        for n in ("utility", "webui", "media", "camera", "fishfeeder", "automation")}
         self.available = sorted(["automation", "camera", "dev", "fishfeeder", "googlecast", "media",
                                  "network", "smarthome", "storage", "tailscale", "tunnel", "utility",
                                  "webui"])
@@ -482,6 +501,8 @@ def make_handler(st: State):
                     r = self._feeder_call(meth, args)
                 elif mod == "camera":
                     r = self._camera_call(meth, args)
+                elif mod == "automation":
+                    r = self._automation_call(meth, args)
                 else:
                     return self._json({"ok": False, "error": f"Metoda '{meth}' není dostupná"})
             except Exception as e:  # noqa
@@ -564,6 +585,40 @@ def make_handler(st: State):
             if meth == "get_log":
                 return []
             raise RuntimeError(f"Metoda '{meth}' není dostupná")
+
+        def _automation_call(self, meth, a):
+            def texts(v):
+                return [str(x).strip() for x in (v if isinstance(v, list) else [v]) if str(x).strip()]
+
+            def one(items):
+                return next(x for x in items if x["id"] == a[0])
+            if meth == "rule_commands":
+                return RULE_COMMANDS
+            if meth in ("list_rules", "list_switches"):
+                return st.rules if meth == "list_rules" else st.switches
+            if meth in ("add_rule", "update_rule"):
+                new = meth == "add_rule"
+                name, triggers, actions = a[-4:-1] if len(a) > 3 else a
+                rule = {"name": name, "triggers": texts(triggers), "actions": texts(actions), "match": a[-1] if len(a) > 3 else "all"}
+                if not name or not rule["triggers"] or not rule["actions"]:
+                    raise ValueError("Vyplň název, podmínku i akci")
+                rule.update(trigger=" & ".join(rule["triggers"]), action=" + ".join(rule["actions"]))
+                if new:
+                    st.rules.append({"id": secrets.token_hex(4), "enabled": True, "last_fired": 0, "fire_count": 0})
+                saved = st.rules[-1] if new else one(st.rules)
+                saved.update(rule)
+                return saved
+            if meth == "add_switch":
+                st.switches.append(dict(zip(("name", "pin", "on_single", "on_double", "on_triple", "on_hold", "pull", "hold_time_ms"), a),
+                                        id=secrets.token_hex(4), enabled=True))
+            elif meth in ("toggle_rule", "toggle_switch"):
+                one(st.rules if meth == "toggle_rule" else st.switches)["enabled"] = bool(a[1])
+            elif meth in ("remove_rule", "remove_switch"):
+                items = st.rules if meth == "remove_rule" else st.switches
+                items.remove(one(items))
+            else:
+                raise RuntimeError(f"Metoda '{meth}' není dostupná")
+            return None
 
         def _camera_call(self, meth, a=()):
             if meth == "camera_controls":

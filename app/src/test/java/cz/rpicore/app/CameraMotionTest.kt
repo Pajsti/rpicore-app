@@ -80,17 +80,49 @@ class CameraMotionTest {
             "104f52831a10624f251a4f6b774f687e101062541e3e5842723e106279491010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010" +
             "104c35352a214c4c252a4c2e394c2e3d10214c29102a442f3d2a214c3e1c1010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010")
         assertNotNull("bez vynechání by se jako pohyb ukázaly sekundy", MotionMap.changed(at18, at07, MotionMap.mask(emptyList(), gh), 100.0))
-        assertEquals(4, MotionMap.stampRows(at07, gh))
-        val mask = MotionMap.mask(emptyList(), gh, MotionMap.stampRows(at07, gh))
+        val strip = MotionMap.stamp(at07, gh, 640, 480)
+        assertEquals(MotionMap.Stamp(0 until w, 56 until 60), strip)
+        val mask = MotionMap.mask(emptyList(), gh, strip)
         assertNull(MotionMap.changed(at18, at07, mask, 100.0))
         // obraz bez data, ani úplná tma se neořezávají
-        assertEquals(0, MotionMap.stampRows(ref, gh))
-        assertEquals(0, MotionMap.stampRows(IntArray(w * gh) { 12 }, gh))
-        assertEquals(0, MotionMap.stampRows(IntArray(w * gh) { if (it / w >= 57) 12 else ref[it] }, gh))
+        for (grid in listOf(ref, IntArray(w * gh) { 12 }, IntArray(w * gh) { if (it / w >= 57) 12 else ref[it] }))
+            for ((x, y) in listOf(640 to 480, 1280 to 960, 320 to 240)) assertNull(MotionMap.stamp(grid, gh, x, y))
         // pohyb nad proužkem se ukáže dál
         val moved = at18.copyOf().also { g -> for (y in 20..26) for (x in 30..40) g[y * w + x] = (g[y * w + x] + 90).coerceAtMost(255) }
         assertEquals(1, MotionMap.boxes(MotionMap.changed(moved, at07, mask, 75.0)!!, gh).size)
     }
+
+    /** Mřížka obrazu se štítkem, který tam server vkládá teď: 30 × 3 buňky od třetího sloupce, čísla spočítaná z opravdového. */
+    private fun labelled(grid: IntArray, second: Int, top: Int, height: Int) = IntArray(w * height) {
+        val x = it % w - 2; val y = it / w - top
+        if (x !in 0..29 || y !in 0..2) grid[it % grid.size] else if (second == 8) LABEL8[y][x] else LABEL7[y][x]
+    }
+
+    @Test fun runningClockInTheLabelIsNotMotion() {
+        val all = MotionMap.mask(emptyList(), gh)
+        val a = labelled(ref, 7, 55, gh); val b = labelled(ref, 8, 55, gh)
+        assertNotNull(MotionMap.changed(b, a, all, 100.0))
+        val stamp = MotionMap.stamp(a, gh, 640, 480)!!
+        assertEquals(MotionMap.Stamp(2..31, 54..57), stamp)              // o řádek víc, bloky můžou mít na výšku 16 bodů
+        val mask = MotionMap.mask(emptyList(), gh, stamp)
+        assertEquals(w * gh - 120, mask.count { it })
+        assertNull(MotionMap.changed(b, a, mask, 100.0))
+        // vedle štítku se pohyb ukáže dál
+        val moved = b.copyOf().also { g -> for (y in 54..58) for (x in 34..40) g[y * w + x] = (g[y * w + x] + 90).coerceAtMost(255) }
+        assertEquals(1, MotionMap.boxes(MotionMap.changed(moved, a, mask, 75.0)!!, gh).size)
+        // 1280 × 720 má písmo dvakrát větší, v mřížce je tedy stejně velký
+        assertEquals(MotionMap.Stamp(2..31, 40..42), MotionMap.stamp(labelled(ref, 7, 40, 45), 45, 1280, 720))
+        assertNull(MotionMap.stamp(a, gh, 200, 150))
+    }
+
+    private val LABEL7 = arrayOf(
+        intArrayOf(45, 88, 65, 60, 16, 55, 47, 88, 19, 20, 88, 62, 64, 88, 59, 45, 16, 55, 47, 99, 21, 16, 95, 49, 61, 16, 60, 64, 99, 45),
+        intArrayOf(17, 98, 82, 112, 26, 44, 72, 98, 22, 22, 98, 101, 105, 98, 111, 99, 16, 44, 70, 98, 39, 40, 126, 43, 97, 62, 100, 104, 98, 16),
+        intArrayOf(49, 84, 53, 35, 42, 50, 67, 84, 33, 37, 84, 45, 49, 84, 45, 45, 16, 50, 59, 40, 29, 32, 73, 56, 44, 42, 40, 40, 40, 40))
+    private val LABEL8 = arrayOf(
+        intArrayOf(45, 88, 65, 60, 16, 55, 47, 88, 19, 20, 88, 62, 64, 88, 59, 45, 16, 55, 47, 99, 21, 16, 95, 49, 61, 16, 60, 62, 99, 43),
+        intArrayOf(17, 98, 82, 112, 26, 44, 72, 98, 22, 22, 98, 101, 105, 98, 111, 99, 16, 44, 70, 98, 39, 40, 126, 43, 97, 62, 100, 111, 163, 24),
+        intArrayOf(49, 84, 53, 35, 42, 50, 67, 84, 33, 37, 84, 45, 49, 84, 45, 45, 16, 50, 59, 40, 29, 32, 73, 56, 44, 42, 40, 42, 72, 42))
 
     /** Obraz číslo [k]: klidná scéna se šumem, posunutá o [shift], s jasnějším místem od sloupce [block]. */
     private fun picture(k: Int, shift: Int = 0, block: Int? = null) = IntArray(w * gh) { i ->
