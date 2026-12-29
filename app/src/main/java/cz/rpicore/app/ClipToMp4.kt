@@ -59,8 +59,12 @@ class ClipToMp4(private val clip: ClipFile, private val quality: Quality = Quali
             c.isEncoder && MediaFormat.MIMETYPE_VIDEO_AVC in c.supportedTypes && runCatching { c.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).isFormatSupported(format) }.getOrDefault(false)
         }.sortedBy { !it.isHardwareAccelerated }
         var failed: Exception = IOException("Telefon neumí uložit video")
-        for (c in codecs) try {
-            video(MediaCodec.createByCodecName(c.name), format, from, size, sound.getOrNull(), to, onProgress)
+        // Bez pevného toku si ho Android u zašuměného obrazu sám zvedne a menší kvalita by ušetřila jen kousek. Hardwarové kodeky
+        // o něm často nehlásí, že ho umí; když ho opravdu neumí, převede se to bez něj.
+        val fixed = MediaFormat(format).apply { setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR) }
+        val formats = if (quality == Quality.ORIGINAL) listOf(format) else listOf(fixed, format)
+        for (c in codecs) for (f in formats) try {
+            video(MediaCodec.createByCodecName(c.name), f, from, size, sound.getOrNull(), to, onProgress)
             return sound.isSuccess
         } catch (e: CancellationException) { throw e } catch (e: Exception) { failed = e }
         throw IOException("Video se nepodařilo převést", failed)
