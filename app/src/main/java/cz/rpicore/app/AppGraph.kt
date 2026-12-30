@@ -73,6 +73,11 @@ class AppGraph(val context: Context) {
             server.status.map { st -> st?.let { listOf(it.climate?.temperature?.let { t -> Math.round(t * 2) }, it.feeder?.nextFeed, it.feeder?.feeding, it.media?.title, it.media?.state) } }
                 .distinctUntilChanged().collect { if (it != null) cz.rpicore.app.widget.WidgetData.push(context) }
         }
+        scope.launch {
+            server.status.map { it?.wledUrl }.distinctUntilChanged().collect { url ->
+                if (url != null && settings.current.let { it.withServerWled(url) != it }) settings.update { it.withServerWled(url) }
+            }
+        }
         notifier.createChannels()
         media.start()
         if (settings.current.notificationsEnabled) cz.rpicore.app.service.events.EventService.schedule(context)

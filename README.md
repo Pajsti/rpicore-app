@@ -9,6 +9,14 @@ climate sensor, Pi-hole, Samba, Tailscale, GPIO automation).
 > complications use the same language. The guides explain every screen:
 > [docs/user-guide.en.md](docs/user-guide.en.md) (English), [docs/user-guide.md](docs/user-guide.md) (česky).
 
+<p align="center">
+<img src="docs/images/en/overview.webp" width="19%" alt="Overview">
+<img src="docs/images/en/clip.webp" width="19%" alt="A clip with motion marked">
+<img src="docs/images/en/climate.webp" width="19%" alt="Climate graphs">
+<img src="docs/images/en/media.webp" width="19%" alt="Media">
+<img src="docs/images/en/rule.webp" width="19%" alt="A rule">
+</p>
+
 ## What it does
 
 **Phone**
@@ -92,11 +100,12 @@ The APKs end up in `app/build/outputs/apk/release/app-release.apk` and
 2. Open the app and enter the server address, e.g. `http://192.168.1.50:8888`, and the dashboard
    password (default `rpicore`).
 3. Allow notifications when the app asks.
-4. Optional: in **Více › Servery a připojení** (More › Servers and connections) add a Tailscale
+4. Optional: in **More › Settings › Servers and connection** add a Tailscale
    address such as `http://raspberrypi:8888` or `http://100.x.y.z:8888`. The app uses whichever
    address answers: the local one at home, Tailscale when you're away.
-5. Optional: enter your WLED controller's address on the same screen to get the LED strip page and
-   the quick switch.
+5. Optional: if you have a WLED LED strip, enter its address on the same screen under **Other services**.
+   It is saved on the server, so the start page and your other phones get it too. If the server already
+   has one, there is nothing to do.
 6. Open the watch app. On first start it copies the addresses and the password from the phone.
 
 ## Security notes
@@ -113,12 +122,12 @@ The APKs end up in `app/build/outputs/apk/release/app-release.apk` and
 
 | Problem | What to do |
 |---|---|
-| "Server neodpovídá" (server not responding) | Check the address and port. At home the phone must be on the same network; away from home Tailscale must be running on the phone. |
-| Login fails | Use the dashboard password. If you changed it in the dashboard (*Systém › Zabezpečení*), use the new one. |
-| Notifications arrive late | Turn on **Okamžitá upozornění (trvalé oznámení)** in the app's notification settings. |
+| "The server isn't responding" | Check the address and port. At home the phone must be on the same network; away from home Tailscale must be running on the phone. |
+| Login fails | Use the dashboard password. If you changed it in the dashboard (*System › Security*), use the new one. |
+| Notifications arrive late | Turn on **Instant alerts (permanent notification)** in the app's notification settings. |
 | The watch can't reach the server | Install both apps from the same release or the same build (same signature), sign in on the phone, and keep the watch paired with it. |
 | `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | A copy with a different signature is already installed. Uninstall it first. |
-| No sound, or the volume looks wrong | Open **Více › Server › USB / DAC**; see also the server's [audio guide](https://github.com/Pajsti/rpicore-server/blob/main/docs/audio-spotify.md). |
+| No sound, or the volume looks wrong | Open **More › System › USB / DAC**; see also the server's [audio guide](https://github.com/Pajsti/rpicore-server/blob/main/docs/audio-spotify.md). |
 
 ## Development
 

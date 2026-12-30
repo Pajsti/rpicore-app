@@ -61,6 +61,22 @@ class CleartextPolicyTest {
     }
 }
 
+class WledAddressTest {
+    private val url = "http://192.168.1.60"
+    @Test fun ownAddressWins() {
+        val s = cz.rpicore.app.core.data.AppSettings(wledServerUrl = url)
+        assertEquals(url, s.wled); assertEquals("http://strip.local", s.copy(wledUrl = "http://strip.local").wled)
+        assertEquals("", cz.rpicore.app.core.data.AppSettings().wled)
+    }
+    @Test fun followsTheServer() {
+        val s = cz.rpicore.app.core.data.AppSettings(wledUrl = "$url/")          // what older versions stored
+        assertEquals("", s.withServerWled(url).wledUrl)
+        assertEquals("http://192.168.1.61", s.withServerWled(url).withServerWled("http://192.168.1.61").wled)
+        assertEquals("$url/", s.withServerWled("http://192.168.1.61").wled)      // a different one was chosen on purpose
+        assertEquals("$url/", s.withServerWled("").wled)
+    }
+}
+
 class EndpointSelectorTest {
     private val local = "http://192.168.1.50:8888/".toHttpUrl()
     private val ts = "http://100.101.102.103:8888/".toHttpUrl()

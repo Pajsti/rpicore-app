@@ -31,8 +31,10 @@ data class AppSettings(
     val endpointMode: EndpointMode = EndpointMode.AUTO,
     val piholeLocalUrl: String = "",
     val piholeTailscaleUrl: String = "",
-    /** WLED LED pásek (vlastní web UI, jen v domácí síti). */
+    /** WLED address of this device only, blank = the one from the server ([wledServerUrl]). */
     val wledUrl: String = "",
+    /** The address from the last `/api/status`, so that the widget and the watch know it without the server too. */
+    val wledServerUrl: String = "",
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     /** "system" | "cs" | "en" */
     val language: String = "system",
@@ -63,7 +65,13 @@ data class AppSettings(
     val alertCooldownMin: Int = 15,
     val pollIntervalSec: Int = 20,
     val serverFingerprint: String = "",
-)
+) {
+    /** Where the WLED strip is, blank = there is none. */
+    val wled: String get() = wledUrl.ifBlank { wledServerUrl }
+
+    /** The server says [url]. An own address that is the same is dropped, so that the next change on the server is followed. */
+    fun withServerWled(url: String) = copy(wledServerUrl = url, wledUrl = if (wledUrl.trimEnd('/') == url) "" else wledUrl)
+}
 
 private val Context.ds: DataStore<Preferences> by preferencesDataStore(name = "settings")
 
@@ -80,6 +88,7 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
         val phLocal = stringPreferencesKey("pihole_local")
         val phTs = stringPreferencesKey("pihole_ts")
         val wled = stringPreferencesKey("wled_url")
+        val wledServer = stringPreferencesKey("wled_server_url")
         val theme = stringPreferencesKey("theme")
         val lang = stringPreferencesKey("language")
         val dyn = booleanPreferencesKey("dynamic_color")
@@ -114,6 +123,7 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
         piholeLocalUrl = this[K.phLocal] ?: "",
         piholeTailscaleUrl = this[K.phTs] ?: "",
         wledUrl = this[K.wled] ?: "",
+        wledServerUrl = this[K.wledServer] ?: "",
         themeMode = enumOr(this[K.theme], ThemeMode.SYSTEM),
         language = this[K.lang] ?: "system",
         dynamicColor = this[K.dyn] ?: false,
@@ -155,6 +165,7 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
             p[K.phLocal] = n.piholeLocalUrl
             p[K.phTs] = n.piholeTailscaleUrl
             p[K.wled] = n.wledUrl
+            p[K.wledServer] = n.wledServerUrl
             p[K.theme] = n.themeMode.name
             p[K.lang] = n.language
             p[K.dyn] = n.dynamicColor

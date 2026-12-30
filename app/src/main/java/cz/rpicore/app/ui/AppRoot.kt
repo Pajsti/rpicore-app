@@ -160,7 +160,7 @@ private fun Shell(g: AppGraph, nav: NavHostController, snack: SnackbarHostState)
                     navigationIcon = { if (!topLevel) IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Zpět") } },
                     actions = {
                         // Podstránka: místo patří názvu, takže bez žárovky a stav spojení jen jako tečka.
-                        if (topLevel && g.settings.current.wledUrl.isNotBlank())
+                        if (topLevel && g.settings.current.wled.isNotBlank())
                             IconButton(onClick = { nav.navigate("wled") { launchSingleTop = true } }) { Icon(Icons.Default.Lightbulb, "LED pásek (WLED)") }
                         EndpointChip(g, compact = !topLevel) { nav.navigate("settings/servers") { launchSingleTop = true } }
                         IconButton(onClick = { refreshes++; g.endpoints.recheckNow(); g.server.refreshSoon() }) { Icon(Icons.Default.Refresh, "Obnovit") }

@@ -273,6 +273,10 @@ data class Status(
 ) {
     /** Where the server put a `config.yaml` that it couldn't read; it runs with the last good one. */
     val configBroken get() = raw["config_broken"].str?.takeIf { it.isNotBlank() }
+    /** The WLED address set on the server ("" = none), null = an older server doesn't say. */
+    val wledUrl get() = raw["wled_url"].str
+    /** Is Pi-hole on the Pi? null = an older server doesn't say. */
+    val pihole get() = raw["pihole"].bool
     /** Role zařízení, null = starší server role nemá. */
     val role get() = Role.of(raw["role"].str)
     /** Smí tohle zařízení aspoň jedno z [needs]? null = oprávnění není potřeba. */

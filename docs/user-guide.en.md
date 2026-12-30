@@ -1,137 +1,265 @@
 # User guide: phone and watch
 
+*Česky: [user-guide.md](user-guide.md)*
+
 The app controls the **RPIcore** home server on a Raspberry Pi. The watch app works on its own or
-through the phone. The server is documented in the
+through the phone. The server and its web dashboard are described in the
 [rpicore-server](https://github.com/Pajsti/rpicore-server/tree/main/docs) repository.
 
-The interface is available in Czech and English; the default follows the system language. To change it,
-use **Jazyk / Language** under **Více › Nastavení › Vzhled a média** (More › Settings › Appearance and
-media) on the phone, or in **Nastavení** (Settings) on the watch. Widgets, watch tiles and complications use the
-same language. This guide shows the Czech labels in **bold**, with a translation where it helps.
+The pictures show a sample server with made-up data.
 
-## First start (phone)
+**Contents:** [First start](#first-start) · [Overview](#overview) · [Feeder](#feeder) · [Camera](#camera) ·
+[Recordings](#recordings) · [Media](#media) · [More](#more) · [Automation](#automation) · [Access](#access) ·
+[WLED and Pi-hole](#wled-and-pi-hole) · [Notifications](#notifications) · [Widgets](#widgets) ·
+[Watch](#watch-wear-os) · [Troubleshooting](#troubleshooting)
+
+## First start
 
 1. Enter the server address, e.g. `http://192.168.1.50:8888`, and the dashboard password.
-2. In **Více › Servery a připojení** (More › Servers and connections) you can add more addresses,
-   for example Tailscale or a tunnel. The app uses whichever one answers: the local network at home,
-   Tailscale when you're away.
+2. In **More › Settings › Servers and connection** you can add a second address for when you're away,
+   for example Tailscale. The app uses whichever one answers: the local network at home, Tailscale
+   elsewhere. The label in the top bar shows which one it is and how fast it answers.
 3. Allow notifications when the app asks.
 
-## Phone
+The interface is in English and Czech and follows the system language. To change it, use
+**More › Settings › Appearance and media › Jazyk / Language**; on the watch it's in its settings. Widgets,
+watch tiles and complications use the same language.
 
-The menu is at the bottom. When you turn the phone sideways, it moves to the left so that the content gets more room.
+The menu is at the bottom. When you turn the phone sideways, it moves to the left so that the content
+gets more room. What this device may not do is greyed out, see [Access](#access).
 
-### Přehled (Overview)
-Server state (CPU, temperature, memory, SD card), room climate, the feeder with a **Nakrmit teď**
-(feed now) button, the last camera picture and what's playing. With Spotify Connect the song's
-cover comes from Spotify.
+## Overview
 
-Instead of values the **Klima** (climate) card can show **Grafy** (graphs) of **6 h**, **24 h** or
-**Jiné** (other), which is any part of the stored history. Tap or drag on a chart to see the values
-at that moment. With **Jiné** the upper slider moves the visible part in time and the lower one
-changes its length, from 3 hours to the whole history. It needs a server that stores the history
-(30 December 2026 or newer).
+<table><tr>
+<td align="center"><img src="images/en/overview.webp" width="240" alt="Overview with the state of the server"><br><sub>The state of the server and the room</sub></td>
+<td align="center"><img src="images/en/climate.webp" width="240" alt="Climate graphs with a value card"><br><sub>Graphs: tap or drag to read the values</sub></td>
+</tr></table>
 
-### Krmítko (Feeder)
-Feed now (with confirmation), the feeding plan (the same every day, or a cycle of days), the relay
-pulse timing and the feeding history.
+State of the Pi (processor, temperature, memory, SD card), room climate, the feeder with **Feed now**,
+the last camera picture and what's playing. With Spotify Connect the cover comes from Spotify.
 
-### Kamera (Camera)
-- **Živý obraz** (live view); **Doma / Pryč** (home / away) mode, where *Doma* means privacy and the
-  camera sends no picture; snapshot, save clip, recording.
-  - Double-tap or pinch to zoom up to 8×, then drag to move around.
-  - Tap the picture or **Celá obrazovka** (full screen) to show it sideways over the whole display. Back closes it.
-  - **Čas v obraze** (time in the picture) switches the date and time at the bottom left of the live picture on or off,
-    for everybody who watches. Only an Admin sees the button.
-- **Mluvit** (talk, the intercom): hold the button and talk, or tap it and talk until the next tap. Your voice plays from
-  a speaker connected to the Pi; the camera itself has none. The app asks for the microphone at the first press and never
-  turns it on outside the camera screen. Listening is muted meanwhile. Needs a server from the end of December 2026 or newer.
-- **Zvuk → Reproduktor pro interkom** (intercom speaker, under the microphone sensitivity): where the voice plays. It is
-  independent of the music output in *Média*. **Vyzkoušet** (test) plays a short sound.
-- **On mobile data** a short setting appears right under the picture; both switches start turned on:
-  - **Šetřit data** (save data): picture and recordings in slightly lower quality, about a quarter of the data
-    (needs a server from December 2026 or newer).
-  - **Přednačítat záznamy** (preload recordings): downloads the 2 previous and 2 next recordings ahead, always after
-    the one you play.
-- **Detekce pohybu → Oblasti detekce** (detection zones): draw around places to watch (*Hlídat*) or ignore
-  (*Nehlídat*) in the camera picture.
-- **Obraz** (picture): focus, exposure, brightness, contrast and mains frequency (50 Hz in Europe). **Datum a čas v
-  záznamech** (date and time in recordings) adds a label at the bottom left of the picture in snapshots, clips and
-  recordings. Only an Admin changes it.
-- **Timeline of recordings**: pick a day. The timeline shows stretches with motion, and snapshots.
-  - Pinch to zoom (from the whole day down to 2 minutes), drag to move, or use **+**, **−** and
-    **celý den** (whole day).
-  - Tap a stretch to play the clip inside the app; it plays while it's still downloading. Zoom and full
-    screen work like in the live picture, for snapshots too. In full screen the next recordings follow as well.
-  - When it ends, the next recording of that day starts. Go to an older one twice in a row and older ones will
-    follow; two newer ones switch it back. The coloured arrow under the video shows the direction.
-  - **Ukázat pohyb** (show motion) under the video marks the places that move in the picture, and the moments
-    on the slider. It searches while the clip downloads and starts where you are watching. Only the app draws it, the
-    file stays as it is. It uses the current zones and sensitivity.
-  - **Stáhnout** (download) saves the recording to the phone's gallery (folder RPIcore), **Sdílet** (share) sends it to
-    another app. The phone converts it to an ordinary MP4 with sound, because other apps can't play the camera's format.
-    For a video it asks for the quality first: **Původní** (original), **Střední** (medium, about half the file) or
-    **Malá** (small, a smaller picture that suits messages). It works for snapshots too, those are saved right away.
-  - Once the clip you play is downloaded, the 2 previous and 2 next follow in the background, so switching is instant.
-  - Downloaded clips are only temporary: they are deleted about 15 minutes after you leave the app and never take
-    more than 150 MB.
-- **Log pohybu** (motion log) shows the last 5 events; **Zobrazit více** (show more) loads more.
+The **Climate** card has two views:
 
-### Média (Media)
-- Player with cover, controls and volume. Volume also works with the phone's hardware buttons, from
+- **Values**: the current temperature, humidity and pressure, how fast they change and the range over the last day.
+- **Graphs** of **6 h**, **24 h** or **Other**, which is any part of the stored history. Tap or drag on
+  a chart to see all three values at that moment. With **Other** the upper slider moves the visible
+  part in time and the lower one changes its length, from 3 hours to the whole history. Long ranges
+  show averages. It needs a server from 30 December 2026 or newer.
+
+## Feeder
+
+<table><tr>
+<td align="center"><img src="images/en/feeder.webp" width="240" alt="Feeder with the next feeding and the plan"><br><sub>Next feeding and the plan</sub></td>
+</tr></table>
+
+- **Feed now** asks first and then shows the progress.
+- **Feeding plan**: **The same every day**, or a **Cycle of days** where each day has its own times. After the
+  last day the cycle starts again.
+- The length of a feeding and the timing of the relay pulses.
+- The history of feedings, including the missed ones. A feeding missed because the Pi was off isn't
+  made up later; you only get a notification.
+
+## Camera
+
+<table><tr>
+<td align="center"><img src="images/en/camera.webp" width="240" alt="Live view of the camera"><br><sub>Live view and the controls under it</sub></td>
+<td align="center"><img src="images/en/timeline.webp" width="240" alt="Timeline of recordings"><br><sub>Recordings of one day</sub></td>
+<td align="center"><img src="images/en/clip.webp" width="240" alt="Clip with motion marked"><br><sub>A clip with the moving place marked</sub></td>
+</tr></table>
+
+### Live view
+
+- **Home / Away**: *Home* means privacy, the camera sends no picture and watches for nothing.
+- Double-tap or pinch to zoom up to 8×, then drag to move around. Tap the picture or **Full screen** to
+  show it sideways over the whole display. Back closes it.
+- **Snapshot** takes a picture. **Save clip** saves the last few seconds and the next few. **Record**
+  records until you stop it.
+- **Listen** plays the camera's microphone.
+- **Talk** (the intercom): hold the button and talk, or tap it and talk until the next tap. Your voice plays
+  from a speaker connected to the Pi; the camera itself has none. The app asks for the microphone at the
+  first press and never turns it on outside the camera screen. Listening is muted meanwhile.
+- **Time in the picture** switches the date and time at the bottom left of the live picture on or off, for
+  everybody who watches. Only an Admin sees the button.
+- On mobile data a short setting appears under the picture; both switches start turned on:
+  - **Save data**: picture and recordings in slightly lower quality, about a quarter of the data.
+  - **Preload recordings**: downloads the 2 previous and 2 next recordings ahead, always after the one
+    you play.
+
+### Recordings
+
+Pick a day at the top. On the timeline, blue stretches are recordings and yellow dots are snapshots.
+
+- Pinch to zoom from the whole day down to 2 minutes and drag to move, or use the buttons above the timeline.
+- Tap a stretch or a row in the list to play the clip; it plays while it's still downloading. Zoom and
+  full screen work like in the live view, for snapshots too.
+- When it ends, the next recording of that day starts. Go to an older one twice in a row and older ones
+  will follow; two newer ones switch it back. The coloured arrow under the video shows the direction.
+- **Show motion** marks the places that move, and the moments on the slider. It searches while the
+  clip downloads and starts where you are watching. Only the app draws it, the file stays as it is. It uses
+  the current zones and sensitivity.
+- **Download** saves the recording to the phone's gallery (folder RPIcore), **Share** sends it to another
+  app. The phone converts it to an ordinary MP4 with sound, because other apps can't play the camera's
+  format. Snapshots are saved right away; for a video the app asks for the quality first:
+
+<table><tr>
+<td align="center"><img src="images/en/quality.webp" width="240" alt="Choice of quality"><br><sub>The quality choice before downloading or sharing</sub></td>
+</tr></table>
+
+| Quality | Picture | File |
+|---|---|---|
+| **Original** | as recorded | the biggest |
+| **Medium** | the same size | about half |
+| **Small** | smaller | the smallest, suits messages |
+
+Clips the app downloads for playing are only temporary: they are deleted about 15 minutes after you leave
+the app and never take more than 150 MB.
+
+### Camera settings
+
+- **Motion detection**: sensitivity, the delay between alerts and how many seconds before and after the motion a clip has.
+- **Detection zones › Edit**: draw around places to **Watch** or **Ignore**. A curtain or a tree behind the window
+  then triggers nothing.
+- **Sound**: microphone sensitivity and, under it, the **Intercom speaker**. It is independent of the music
+  output in *Media*. **Test** plays a short sound.
+- **Picture**: focus, exposure, brightness, contrast and mains frequency (50 Hz in Europe).
+  **Date and time in recordings** adds a label at the bottom left of snapshots, clips and recordings. Only an Admin changes it.
+- **Resolution**: 640×480 is recommended. On a Pi Zero 2 W a higher one can freeze the Pi, so try it only
+  when you're at home; the camera then returns to 640×480 by itself.
+
+## Media
+
+<table><tr>
+<td align="center"><img src="images/en/media.webp" width="240" alt="Media player"><br><sub>The player</sub></td>
+</tr></table>
+
+- The player with a cover, controls and volume. Volume also works with the phone's hardware buttons, from
   the notification and from the lock screen.
-- Queue, internet radio and library. Adding to the queue doesn't start playing, ▶ does. You can upload your own cover for a song from the library.
-- **Nastavení přehrávání** (playback settings): sound output (USB DAC, Bluetooth speaker), Spotify
-  Connect, and the **Program pro Spotify Connect** card. There you choose librespot, the unofficial
-  Mix build, or Spotify Soloist, save the Soloist API key, and download or update Soloist.
+- **Continue with the library** plays on after the last song of the queue.
+- Queue, internet radio and library. Adding to the queue doesn't start playing, ▶ does.
+- **Upload your own** saves your own cover for a song from the library.
+- **Playback settings**: sound output (USB sound card, Bluetooth speaker), Spotify Connect, and
+  **Program for Spotify Connect**, where you choose librespot, the unofficial Mix build or Spotify Soloist,
+  save the Soloist API key, and download or update Soloist.
 - While Spotify Connect plays, control playback from the Spotify app.
 
-### Více (More)
-- **Domácnost / Síť / Nástroje** (home / network / tools): automation and physical buttons,
-  Pi-hole, storage, tunnel, Tailscale, logs, terminal.
-- **Domácnost → Automatizace** (home → automation): a rule can have several conditions and several actions. Start
-  typing what you want (such as `motion` or `clip`) and pick from the list under the field, or open the whole list with
-  the arrow. Tap a rule to edit it.
-- **Server**:
-  - Restart or stop RPIcore, restart or power off the Pi. Each action asks first.
-  - **Ventilátor (rpifan)**: the fan.
-  - **Tailscale (mytail)**: Funnel, LAN access, exit node. The app asks before a risky change.
-  - **USB / DAC**: the state of the USB sound card. **Opravit** (repair) reloads it without
-    restarting the Pi. If the DAC isn't on USB at all, unplug the connector and push it firmly back
-    in; only then restart the Pi.
-- **Správa → Přístup** (admin → access): what each device may do. Only an Admin sets it, and it applies in the app, on the
-  watch and in the dashboard alike.
-  - The role **Čtení** (read) only looks, **Editor** also changes settings, but starts, turns off and records nothing,
-    **Admin** may do everything. **Výchozí** (default) is for devices nobody has given a role yet, **Vlastní** (custom)
-    are permissions for a single device.
-  - You can change what a role may do: for all modules at once or for each one (**Vidět** see, **Nastavení** settings,
-    **Ovládat** control). So read can, for example, change the settings of the camera only. **Obnovit výchozí** puts the
-    original permissions back.
-  - What a device may not do is greyed out with a **Jen čtení** (read only) badge, and modules it may not even see are
-    missing from the menu.
-- **WLED**: the LED strip's web controls inside the app, plus a quick bulb switch in the top bar.
+The app also shows a player in the notification shade. While Spotify Connect plays, it hides so it
+doesn't get in the way of Spotify's own controls. **Show during Spotify Connect too** in
+**More › Settings › Appearance and media** brings it back.
 
-### Notifications
-The server sends events instantly: feeding, motion with a picture, modules and load. Tapping a
-motion notification opens the recording on the timeline.
+## More
 
-- **Tiché hodiny** (quiet hours), **Jen důležité** (important only) and **Ztlumené moduly** (muted
-  modules) limit what arrives and when.
-- Instant delivery needs the permanent notification *RPIcore hlídá události* (RPIcore is watching
-  for events); otherwise Android stops the background service. Two options:
-  - Keep **Okamžitá upozornění (trvalé oznámení)** (instant alerts, permanent notification) on and
-    just hide the notification: the **Skrýt** (hide) button opens the system setting for that
-    channel. The service keeps running and alerts stay instant. This is the recommended option.
-  - Turn the option off. The permanent notification disappears, but events arrive only about every
+<table><tr>
+<td align="center"><img src="images/en/more.webp" width="240" alt="The More menu"><br><sub>All other pages</sub></td>
+<td align="center"><img src="images/en/network.webp" width="240" alt="Network page"><br><sub>Network: Pi-hole, WireGuard, hotspot, Wake-on-LAN</sub></td>
+<td align="center"><img src="images/en/system.webp" width="240" alt="System page"><br><sub>System: server power and tools</sub></td>
+</tr></table>
+
+| Page | What it's for |
+|---|---|
+| **LED strip** | the WLED controls inside the app |
+| **Smart home** | Home Assistant, the Pi's own sensors, MQTT and their rules |
+| **Automation** | rules, physical buttons, GPIO pins |
+| **Google Cast** | Chromecasts and Google Home speakers |
+| **Network** | Pi-hole, WireGuard, Wi-Fi hotspot, Wake-on-LAN |
+| **Pi-hole** | the Pi-hole administration inside the app |
+| **Storage** | network sharing (Samba) and USB disks |
+| **Tunnel** | access from the internet through Cloudflare, ngrok or bore |
+| **Tailscale** | the private network and its devices |
+| **Monitor** | statistics, slowing down under load, scheduled jobs |
+| **Development** | file server, scripts, processes |
+| **Logs**, **Terminal** | the live log and commands on the Pi |
+| **System** | restart, passwords, fan, sound card, module settings |
+| **Access** | what each device may do |
+| **Event history** | what the server reported and whether it alerted you |
+| **Settings** | addresses, notifications, appearance and language |
+
+Pages of modules this device may not see are missing, and so is Pi-hole when it isn't installed on the Pi and the
+LED strip when no address is set.
+
+On the **System** page:
+
+- **Restart RPIcore** or **Stop RPIcore**, restart or power off the Pi. Each action asks first.
+- **Fan (rpifan)** and **Tailscale (mytail)** with Funnel, LAN access and exit node. The app asks before a
+  risky change.
+- **USB / DAC**: the state of the USB sound card. **Repair** reloads it without restarting the Pi. If the card isn't
+  on USB at all, unplug the connector and push it firmly back in; only then restart the Pi.
+- **Security**: change the password of RPIcore, or separately the one for access from the internet.
+
+## Automation
+
+<table><tr>
+<td align="center"><img src="images/en/rule.webp" width="240" alt="Editing a rule"><br><sub>A rule: save a clip when there is motion at night</sub></td>
+</tr></table>
+
+A rule says: when something happens, do something.
+
+1. Start from **Presets**, tap an existing rule to edit it, or fill in a new one.
+2. Under **When** pick a condition. Start typing what you want, such as `motion` or `night`, and choose from the
+   list under the field, or open the whole list with the arrow. The line below the field says in words what it means.
+3. **Add condition** adds another one. Then choose whether all of them must be true, or any one is enough.
+4. Under **Then** pick an action the same way. Several actions run one after another.
+5. **Save rule**. The switch in the list turns a rule off without deleting it.
+
+The same actions can be given to **Physical buttons** connected to the Pi: a single, double and triple press and holding.
+
+## Access
+
+<table><tr>
+<td align="center"><img src="images/en/access.webp" width="240" alt="Access page"><br><sub>Roles and what they may do</sub></td>
+</tr></table>
+
+**More › Access** says what each device may do. Only an Admin sets it, and it applies in the app, on the watch and in
+the dashboard alike.
+
+| Role | What it may do |
+|---|---|
+| **Viewer** | only look |
+| **Editor** | also change settings and read logs, but start, turn off and record nothing |
+| **Admin** | everything |
+| **Default** | for devices nobody has given a role yet |
+| **Custom** | permissions for a single device |
+
+You can change what a role may do, for all modules at once or for each one: **See**, **Settings** and **Control**. A
+viewer can then, for example, change the settings of the camera only. **Restore defaults** puts the original
+permissions back.
+
+What a device may not do is greyed out with a **Read only** badge.
+
+## WLED and Pi-hole
+
+<table><tr>
+<td align="center"><img src="images/en/services.webp" width="240" alt="Other services card"><br><sub>The WLED address, saved on the server</sub></td>
+</tr></table>
+
+The address of a [WLED](https://kno.wled.ge/) LED strip is stored on the server, so you enter it once: in
+**More › Settings › Servers and connection › Other services**, in the dashboard, or with `rpicore portal wled ADDRESS`.
+The app then has the **LED strip** page and a bulb in the top bar that switches the strip.
+
+- **Save on the server** on: the address also applies to the server's start page and the other phones. Only
+  an Admin sees the switch.
+- Off: the address is only for this phone, e.g. when it reaches the strip in another way. An empty field
+  goes back to the address from the server.
+- No address on either side hides the page and the bulb.
+
+Pi-hole needs no setting, the app finds it on the server. The two fields are for when it runs elsewhere.
+
+## Notifications
+
+The server sends events instantly: feeding, motion with a picture, problems of modules and high load. Tapping
+a motion notification opens the recording.
+
+- **Quiet hours**, **Important only** and **Muted modules** limit what arrives and when.
+- Instant delivery needs the permanent notification *RPIcore is watching for events*; otherwise Android stops
+  the background service. Two options:
+  - Keep **Instant alerts (permanent notification)** on and just hide the notification: **Hide** opens the
+    system setting for that channel. Alerts stay instant. This is the recommended option.
+  - Turn it off. The permanent notification disappears, but events arrive only about every
     15 minutes and without live feeding and recording progress.
 
-### Music controls on the phone
-The app shows a player in the notification shade and in Live notifications. While Spotify Connect
-plays, the player hides so it doesn't get in the way of Spotify's own controls. The option
-**Zobrazovat i při Spotify Connect** (show during Spotify Connect too) brings it back.
+## Widgets
 
-### Widgets
-You can add overview, climate, feeder, media and LED strip widgets to the home screen.
+You can add overview, climate, feeder, media and LED strip widgets to the home screen. The widget
+picker shows what each one looks like.
 
 ## Watch (Wear OS)
 
@@ -139,18 +267,15 @@ Tested on a Galaxy Watch 6 Classic; needs Wear OS 4 or newer.
 
 - **Connection**: directly over the watch's Wi-Fi or LTE (local address or Tailscale), otherwise
   through the phone. On first start the watch copies the addresses, WLED and password from the
-  phone; you can repeat that in Settings.
-- **Přehled** (overview), **Krmítko** (feeder, with confirmation), **Klima** (climate), **WLED**.
-- **Kamera**: preview, home/away mode, snapshot, clip, recording and recordings. A clip is deleted an
+  phone; you can repeat that in its settings.
+- **Overview**, **Feeder** (with confirmation), **Climate**, **WLED**.
+- **Camera**: preview, Home / Away, snapshot, clip, recording and recordings. A clip is deleted an
   hour after you close it; the watch keeps at most 60 MB.
-- **Média**: cover (from Spotify with Spotify Connect), controls, volume with the rotating bezel,
-  library and radio.
-- **Systém**:
-  - Fan, **USB / DAC**.
-  - Restart or stop the service, restart or power off the Pi. Each action asks first.
-- **Síť** (network): Tailscale switches, Wake-on-LAN for saved devices, and pausing Pi-hole (when
+- **Media**: cover, controls, volume with the rotating bezel, library and radio.
+- **System**: fan, USB / DAC, restart or stop the service, restart or power off the Pi. Each action asks first.
+- **Network**: Tailscale switches, Wake-on-LAN for saved devices, and pausing Pi-hole (when
   the network module runs).
-- **Log pohybu**: the last 5 events and **Zobrazit více**.
+- The motion log: the last 5 events and **Show more**.
 - **Tiles** (climate, feeding, now playing) and **complications** (temperature, next feeding).
 
 Through the phone, the watch can't reach the terminal, passwords, access lists or file deletion. On
@@ -166,8 +291,10 @@ See the [README](../README.md#install). On Samsung phones with a Secure Folder i
 
 | Problem | What to do |
 |---|---|
-| The app says the server isn't responding | Check the addresses in **Více › Servery a připojení**. Away from home, Tailscale must be running on the phone. |
-| Notifications arrive late | Turn on **Okamžitá upozornění (trvalé oznámení)**. |
-| The volume in the app doesn't match | Move the slider; after a restart the server restores the DAC volume within a minute by itself. |
-| No sound | **Více › Server › USB / DAC**. |
+| The app says the server isn't responding | Check the addresses in **More › Settings › Servers and connection**. Away from home, Tailscale must be running on the phone. |
+| Notifications arrive late | Turn on **Instant alerts (permanent notification)**. |
+| The volume in the app doesn't match | Move the slider; after a restart the server restores the sound card's volume within a minute by itself. |
+| No sound | **More › System › USB / DAC**. |
+| The LED strip page is missing | Set the address, see [WLED and Pi-hole](#wled-and-pi-hole). |
+| A button is greyed out | This device's role doesn't allow it, see [Access](#access). |
 | The watch doesn't connect | The watch must be on the same Wi-Fi, or paired with a phone where the app is signed in. |

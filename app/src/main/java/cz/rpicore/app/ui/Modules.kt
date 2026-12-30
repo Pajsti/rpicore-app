@@ -96,6 +96,12 @@ object Pages {
 
     /** Stránka modulu je pro toho, kdo na ní má co vidět, ostatní podle svého oprávnění. */
     fun visible(p: PageInfo, s: Status?) = s == null || s.can(p.perm) && (p.module == null || s.sees(p.module))
+    /** Pi-hole that isn't installed and a WLED strip without an address are left out. */
+    fun exists(p: PageInfo, s: Status?, set: cz.rpicore.app.core.data.AppSettings) = when (p) {
+        pihole -> s?.pihole != false || set.piholeLocalUrl.isNotBlank() || set.piholeTailscaleUrl.isNotBlank()
+        wled -> set.wled.isNotBlank()
+        else -> true
+    }
     val genericIcon = Icons.Default.Apps
 }
 

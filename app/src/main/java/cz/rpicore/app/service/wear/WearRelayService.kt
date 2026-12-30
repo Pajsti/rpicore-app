@@ -40,7 +40,7 @@ class WearRelayService : WearableListenerService() {
         return Relay.Ping(
             reachable = active != null, via = active?.first?.label,
             localUrl = s.localUrl, tailscaleUrl = s.tailscaleUrl, localEnabled = s.localEnabled, tailscaleEnabled = s.tailscaleEnabled,
-            wledUrl = s.wledUrl, password = if (withPassword) g.credentials.password else null,
+            wledUrl = s.wled, password = if (withPassword) g.credentials.password else null,
         )
     }
 
@@ -77,7 +77,7 @@ class WearRelayService : WearableListenerService() {
 
     /** WLED JSON API z domácí sítě telefonu (jen [Relay.wledAllowed] cesty, jen lokální adresa WLED). */
     private suspend fun wled(req: Relay.Req): Relay.Resp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        val base = cz.rpicore.app.core.net.CleartextPolicy.validateBase(RpicoreApp.graph.settings.current.wledUrl).getOrNull()
+        val base = cz.rpicore.app.core.net.CleartextPolicy.validateBase(RpicoreApp.graph.settings.current.wled).getOrNull()
         if (base == null || !Relay.wledAllowed(req.path)) return@withContext json(403, """{"ok":false}""")
         val url = base.resolve(req.path) ?: return@withContext json(400, """{"ok":false}""")
         val body = req.body?.toRequestBody("application/json".toMediaType())

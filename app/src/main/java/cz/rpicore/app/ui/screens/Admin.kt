@@ -45,7 +45,7 @@ fun MoreScreen() {
     val nav = LocalNav.current
     val bottom = setOf("overview", "feeder", "camera", "media")
     for (sec in Pages.sections) {
-        val pages = Pages.all.filter { it.section == sec && it.route !in bottom && Pages.visible(it, s) }
+        val pages = Pages.all.filter { it.section == sec && it.route !in bottom && Pages.visible(it, s) && Pages.exists(it, s, g.settings.current) }
         if (pages.isEmpty()) continue
         SectionCard(sec) {
             pages.forEach { p ->
@@ -91,7 +91,7 @@ fun PiholeScreen() {
 fun WledScreen() {
     val g = LocalGraph.current
     val st by g.settings.flow.collectAsStateWithLifecycle(g.settings.current)
-    val url = st.wledUrl.trim().ifBlank { null }
+    val url = st.wled.trim().ifBlank { null }
     if (url == null) { Column(Modifier.padding(12.dp)) { Empty("Adresa WLED není nastavená (Nastavení → Servery → Další služby).") }; return }
     WebPage(if ("://" in url) url else "http://$url", "WLED nejde načíst",
         "Pásek je dostupný jen v domácí Wi-Fi. Adresu změníš v Nastavení → Servery → Další služby.")
@@ -235,7 +235,7 @@ private fun PasswordCard(actions: Actions) {
             }) { Text("Změnit heslo") }
             if (gate && own) OutlinedButton(enabled = !actions.isBusy("pw"), onClick = { change("") }) { Text("Stejné jako RPIcore") }
             else OutlinedButton(onClick = { actions.run("portal", refresh = false, onDone = { r -> actions.toast((r as? JsonObject)?.get("path").str?.let { "Portál zapsán: ${raw(it)}" } ?: "Hotovo") }) { g.api.portalUpdate() } }) {
-                Text("Přegenerovat portál") }
+                Text("Vytvořit rozcestník znovu") }
         }
     }
 }

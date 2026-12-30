@@ -130,7 +130,7 @@ internal object WidgetData {
 
     /** WLED JSON API (adresa z nastavení appky, jen lokální síť). */
     suspend fun wled(method: String, path: String, body: JsonElement? = null): JsonElement? = withContext(Dispatchers.IO) {
-        val base = CleartextPolicy.validateBase(RpicoreApp.graph.settings.current.wledUrl).getOrNull() ?: return@withContext null
+        val base = CleartextPolicy.validateBase(RpicoreApp.graph.settings.current.wled).getOrNull() ?: return@withContext null
         runCatching {
             http.newCall(Request.Builder().url(base.resolve(path)!!)
                 .method(method, body?.toString()?.toRequestBody("application/json".toMediaType())).build()).execute().use { r ->

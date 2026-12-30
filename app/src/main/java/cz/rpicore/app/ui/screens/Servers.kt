@@ -126,19 +126,24 @@ fun ServersScreen() {
     ServicesCard()
 }
 
-/** Adresy dalších webových služeb v domácí síti (WLED, Pi-hole). Prázdné Pi-hole = odvodit z adresy serveru. */
+/** Adresy dalších webových služeb v domácí síti (WLED, Pi-hole). Prázdné Pi-hole = odvodit z adresy serveru.
+ *  The WLED address belongs to the server (start page, panel, all phones); who may not change it there has it only here. */
 @Composable
 private fun ServicesCard() {
     val g = LocalGraph.current
     val actions = rememberActions()
     val scope = rememberAppScope()
     val st = g.settings.current
-    var wled by rememberSaveable { mutableStateOf(st.wledUrl) }
+    val s by g.server.status.collectAsStateWithLifecycle()
+    var wled by rememberSaveable { mutableStateOf(st.wled) }
+    val canServer = s?.wledUrl != null && s?.can(Perm.ADMIN) == true
+    var onServer by rememberSaveable { mutableStateOf(st.wledUrl.isBlank()) }
     var phL by rememberSaveable { mutableStateOf(st.piholeLocalUrl) }
     var phT by rememberSaveable { mutableStateOf(st.piholeTailscaleUrl) }
     SectionCard("Další služby", Icons.Default.Lightbulb) {
         Field("WLED LED pásek", wled, { wled = it }, placeholder = "http://192.168.1.60", uri = true,
-            hint = "Prázdné = skrýt tlačítko žárovky v horní liště")
+            hint = if (st.wledServerUrl.isNotBlank() && !(canServer && onServer)) "Prázdné = adresa ze serveru" else "Prázdné = bez LED pásku")
+        if (canServer) ToggleRow("Uložit na server", onServer, { onServer = it }, "Platí pak i pro rozcestník a ostatní telefony")
         Field("Pi-hole doma", phL, { phL = it }, placeholder = "automaticky http://<server>/admin/", uri = true)
         Field("Pi-hole přes Tailscale", phT, { phT = it }, placeholder = "automaticky", uri = true)
         Buttons {
@@ -147,8 +152,17 @@ private fun ServicesCard() {
                     fun full(u: String) = u.trim().let { if (it.isEmpty() || "://" in it) it else "http://$it" }
                     wled = full(wled); phL = full(phL); phT = full(phT)
                     val bad = listOf(wled, phL, phT).filter { it.isNotEmpty() }.firstNotNullOfOrNull { CleartextPolicy.validateBase(it).exceptionOrNull() }
-                    if (bad == null) g.settings.update { it.copy(wledUrl = wled, piholeLocalUrl = phL, piholeTailscaleUrl = phT) }
-                    actions.toast(bad?.message ?: "Uloženo")
+                    val failed = bad?.message ?: if (canServer && onServer && wled != s?.wledUrl) runCatching { g.api.setConfig("webui", mapOf("wled_url" to wled)) }
+                        .exceptionOrNull()?.userMessage() else null
+                    if (failed == null) {
+                        g.settings.update {
+                            val set = it.copy(wledUrl = wled, piholeLocalUrl = phL, piholeTailscaleUrl = phT)
+                            if (canServer && onServer) set.withServerWled(wled.trimEnd('/')) else set
+                        }
+                        wled = g.settings.current.wled
+                        g.server.refreshSoon()
+                    }
+                    actions.toast(failed ?: "Uloženo")
                 }
             }) { Text("Uložit") }
         }
