@@ -26,6 +26,12 @@ Server state (CPU, temperature, memory, SD card), room climate, the feeder with 
 (feed now) button, the last camera picture and what's playing. With Spotify Connect the song's
 cover comes from Spotify.
 
+Instead of values the **Klima** (climate) card can show **Grafy** (graphs) of **6 h**, **24 h** or
+**Jiné** (other), which is any part of the stored history. Tap or drag on a chart to see the values
+at that moment. With **Jiné** the upper slider moves the visible part in time and the lower one
+changes its length, from 3 hours to the whole history. It needs a server that stores the history
+(30 December 2026 or newer).
+
 ### Krmítko (Feeder)
 Feed now (with confirmation), the feeding plan (the same every day, or a cycle of days), the relay
 pulse timing and the feeding history.

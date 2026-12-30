@@ -164,12 +164,8 @@ private fun ClimateWidget(c: cz.rpicore.app.core.model.Climate) {
     val graphs = wantGraphs && history
     var rangeH by remember { mutableIntStateOf(prefs.getInt("clim_range", 24)) }
     val g = LocalGraph.current
-    val hist = rememberLoad("climhist", pollMs = 300_000, enabled = graphs && c.hasData) {
-        g.api.call("utility", "get_climate_history").arr.orEmpty().mapNotNull { e ->
-            val a = e.arr ?: return@mapNotNull null
-            val ts = a.getOrNull(0).long ?: return@mapNotNull null
-            ClimPoint(ts, (1..3).map { a.getOrNull(it).double })
-        }
+    val hist = rememberLoad("climhist", pollMs = 300_000, enabled = graphs && rangeH > 0 && c.hasData) {
+        g.api.call("utility", "get_climate_history").arr.orEmpty().mapNotNull { climPoint(it) }
     }
     SectionCard("Klima", Icons.Default.Thermostat, subtitle = sub, actions = {
         if (c.hasData && history) SingleChoiceSegmentedButtonRow {
@@ -185,7 +181,12 @@ private fun ClimateWidget(c: cz.rpicore.app.core.model.Climate) {
         }
         if (graphs) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(6, 24).forEach { h -> FilterChip(rangeH == h, { rangeH = h; prefs.edit().putInt("clim_range", h).apply() }, label = { Text("$h h") }) }
+                // 0 = a part of the whole stored history
+                listOf(6, 24, 0).forEach { h -> FilterChip(rangeH == h, { rangeH = h; prefs.edit().putInt("clim_range", h).apply() }, label = { Text(if (h == 0) "Jiné" else "$h h") }) }
+            }
+            if (rangeH == 0) {
+                ClimateHistory(g.api, prefs.getInt("clim_len", 72)) { prefs.edit().putInt("clim_len", it).apply() }
+                return@SectionCard
             }
             val data = hist.data
             if (data == null) { if (hist.error != null) Note(hist.error!!, NoteKind.ERR) else Text("Načítám historii…", style = MaterialTheme.typography.bodySmall) }

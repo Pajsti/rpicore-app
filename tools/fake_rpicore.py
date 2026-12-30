@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import math
 import queue
 import secrets
 import socket
@@ -44,8 +45,22 @@ ALL_PERMS = ["read", "config", "modules", "view_stream", "talk", "recording", "s
 PART_OF = {"read": ("config", "modules"), "files_view": ("files",), "logs": ("console",), "system": ("console",)}
 ROLES = {"read": ["read", "view_stream", "files_view"],
          "editor": ["read", "config", "view_stream", "files_view", "logs"], "admin": ALL_PERMS, "default": []}
+def climate_at(t):
+    """Made-up weather: days, a slower wave and a bit of noise."""
+    day = math.sin(t / 86400 * 2 * math.pi - 2)
+    return (round(21 + 1.5 * day + 2 * math.sin(t / 900000) + .1 * math.sin(t / 700), 2),
+            round(50 - 6 * day + 8 * math.sin(t / 700000), 1), round(965 + 12 * math.sin(t / 400000), 1))
+
+
+def climate_rows(start, end, step):
+    """One point per *step*, with half a day without measurements in every tenth day."""
+    first = int(start // step + 1) * step
+    return [[t, *climate_at(t)] for t in range(first, int(end) + 1, step) if step >= 43200 or t // 43200 % 20]
+
+
 CALL_PERMS = {module: {m: needs.split() for needs, methods in rights.items() for m in methods.split()}
               for module, rights in {
+    "utility": {"read:utility": "get_climate get_climate_history climate_range"},
     "camera": {"view_stream read:camera": "get_mode get_status_info clip_status audio_status",
                "read:camera": "camera_controls speakers", "config:camera": "set_controls apply_controls",
                "talk modules:camera": "speaker_test", "snapshot": "take_snapshot",
@@ -528,6 +543,9 @@ def make_handler(st: State):
             }
             if allows(perms, "feeder", "read:fishfeeder"):
                 out["feeder"] = self._feeder_state()
+            if st.modules["utility"]["status"] == "running":
+                t, h, p = climate_at(time.time())
+                out["climate"] = {"model": "BME280", "temperature": t, "humidity": h, "pressure": p, "ts": time.time(), "error": None}
             if allows(perms, "read:media"):
                 out["media"] = self._media_state()
             return out
@@ -579,7 +597,9 @@ def make_handler(st: State):
                 return self._json({"ok": False, "error": f"Metoda '{meth}' není dostupná"})
             m = st.media
             try:
-                if mod == "media":
+                if mod == "utility":
+                    r = self._climate_call(meth, args)
+                elif mod == "media":
                     r = self._media_call(meth, args)
                 elif mod == "fishfeeder":
                     r = self._feeder_call(meth, args)
@@ -641,6 +661,17 @@ def make_handler(st: State):
             else:
                 raise RuntimeError(f"Metoda '{meth}' není dostupná")
             return None
+
+        def _climate_call(self, meth, a):
+            now, first = time.time(), st.started - 60 * 86400
+            if meth == "climate_range":
+                start, end, points = (list(a) + [None] * 3)[:3]
+                start, end, points = max(first, start or first), min(now, end or now), points or 300
+                step = max(1, math.ceil((end - start) / points / 300)) * 300
+                return {"from": round(first), "to": round(now), "step": step, "points": climate_rows(start, end, step)}
+            if meth == "get_climate_history":
+                return climate_rows(now - 86400, now, 300)
+            raise RuntimeError(f"Metoda '{meth}' není dostupná")
 
         def _feeder_call(self, meth, a):
             f = st.feeder

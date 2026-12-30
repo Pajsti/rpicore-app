@@ -144,6 +144,17 @@ class TestCall(Base):
     def test_unknown_module(self):
         self.assertIn("není načtený", self.c.call("smarthome", "get_overview")[1]["error"])
 
+    def test_climate_history(self):
+        c = Client()
+        c.login()
+        self.assertIn("temperature", c.j("/api/status")[1]["climate"])
+        r = c.call("utility", "climate_range")[1]["result"]
+        self.assertGreater(r["to"] - r["from"], 59 * 86400)
+        self.assertLessEqual(len(r["points"]), 300)
+        r = c.call("utility", "climate_range", [r["to"] - 7200, r["to"], 300])[1]["result"]
+        self.assertEqual(r["step"], 300)
+        self.assertIn(len(r["points"]), (0, 23, 24, 25))
+
     def test_set_volume_roundtrip_and_clamp(self):
         self.assertTrue(self.c.call("media", "set_volume", [150])[1]["ok"])
         self.assertEqual(self.c.call("media", "get_volume")[1]["result"], 100)

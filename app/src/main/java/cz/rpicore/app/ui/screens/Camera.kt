@@ -161,6 +161,7 @@ private fun LiveCard(i: JsonObject?, cfg: JsonObject?, mode: String, status: Sta
         Text(listOfNotNull(res, "${i?.get("fps").str ?: cfg?.get("fps").str ?: 15} fps", "náhled ${i?.get("preview_fps").str ?: cfg?.get("preview_fps").str ?: 5} fps",
             i?.get("motion_count").int?.takeIf { it > 0 }?.let { "pohyb ${it}×" }).joinToString(" · "),
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        i?.get("resolution_note").str?.let { Note(it, NoteKind.WARN) }
     }
     if (full) FullScreen({ full = false }) { onTap ->
         val big = remember { Zoom() }
@@ -309,7 +310,7 @@ private fun CameraSettings(cfg: JsonObject, actions: Actions) {
         Field("Zařízení (/dev/videoX)", dev, { dev = it.filter(Char::isDigit) }, number = true)
         Field("Port streamu", port, { port = it.filter(Char::isDigit) }, number = true)
         Choice("Rozlišení", listOf("640x480" to "640×480 (doporučeno)", "1280x720" to "1280×720 HD", "1920x1080" to "1920×1080 Full HD"), res) { res = it }
-        Text("Na Pi Zero 2 W vyšší rozlišení RPi shazuje.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Na Pi Zero 2 W může vyšší rozlišení Pi zamrazit, zkoušej ho jen doma. Když se to stane, kamera se sama vrátí na 640×480.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Choice("FPS záznamu", listOf(10, 15, 20, 25, 30).map { it to "$it" }, fps) { fps = it }
         Choice("FPS náhledu (méně = nižší zátěž)", listOf(2, 3, 5, 10, 15).map { it to "$it" }, pfps) { pfps = it }
         Field("Délka segmentu (min)", seg, { seg = it.filter(Char::isDigit) }, number = true)

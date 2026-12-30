@@ -21,6 +21,11 @@ Stav serveru (procesor, teplota, paměť, karta), klima v místnosti, krmítko s
 **Nakrmit teď**, poslední snímek kamery a právě hrající hudba. U Spotify Connect se ukáže obal
 písničky ze Spotify.
 
+Karta **Klima** umí místo hodnot ukázat **Grafy** za **6 h**, **24 h** nebo **Jiné**, tedy libovolný
+úsek uložené historie. Klepnutím nebo tažením po grafu zobrazíš hodnoty v daném okamžiku. U **Jiné**
+posouváš horním posuvníkem úsek v čase a dolním měníš jeho délku, od 3 hodin po celou historii.
+Vyžaduje server s ukládáním historie (od 30. 12. 2026).
+
 ### Krmítko
 Krmení teď (s potvrzením), plán krmení (každý den stejně nebo cyklus dnů), časování pulzů relé
 a historie krmení.
