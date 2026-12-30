@@ -16,7 +16,7 @@ sealed class RpiError(message: String) : Exception(message) {
     /** Uložené heslo server odmítl – nic dalšího nezkoušet (ochrana proti zámku 5/300 s). */
     class InvalidPassword : RpiError("Server odmítl heslo")
 
-    class Forbidden(val perm: String?) : RpiError("Nemáš oprávnění${perm?.let { ": " + (Perm.LABELS[it] ?: it) } ?: ""}")
+    class Forbidden(val perm: String?) : RpiError("Nemáš oprávnění${perm?.let { ": " + Perm.label(it) } ?: ""}")
 
     class Locked(val untilMs: Long) : RpiError("Přihlášení dočasně zablokováno (příliš mnoho pokusů)")
 

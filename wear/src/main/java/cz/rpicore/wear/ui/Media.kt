@@ -98,12 +98,20 @@ private object CoverCache {
     }
 }
 
+/** Smí tohle zařízení ovládat přehrávač? */
+@Composable
+private fun mayPlay(): Boolean {
+    val s by LocalGraph.current.server.status.collectAsStateWithLifecycle()
+    return s?.can("modules:media") != false
+}
+
 @Composable
 fun MediaScreen(go: (String) -> Unit) {
     val g = LocalGraph.current
     PollStatus(3_000)
     val s by g.server.status.collectAsStateWithLifecycle()
     val m = s?.media
+    val can = mayPlay()
     val actions = rememberActions()
     val scope = rememberCoroutineScope()
     var cover by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -119,7 +127,7 @@ fun MediaScreen(go: (String) -> Unit) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     fun bump(step: Int) {
-        val base = vol ?: serverVol ?: return
+        val base = (vol ?: serverVol)?.takeIf { can } ?: return
         val nv = (base + step).coerceIn(0, 100)
         vol = nv
         sendJob?.cancel()
@@ -160,20 +168,20 @@ fun MediaScreen(go: (String) -> Unit) {
             Spacer(Modifier.height(8.dp))
             // Pevné stejně široké sloty → tlačítka jsou přesně na středu kulatého displeje.
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                Slot(52.dp) { IconButton(modifier = Modifier.size(44.dp), onClick = { actions.run("prev", onDone = { g.server.refreshSoon() }) { g.api.prevFor(m) } }) { Icon(Icons.Default.SkipPrevious, "Předchozí") } }
+                Slot(52.dp) { IconButton(modifier = Modifier.size(44.dp), enabled = can, onClick = { actions.run("prev", onDone = { g.server.refreshSoon() }) { g.api.prevFor(m) } }) { Icon(Icons.Default.SkipPrevious, "Předchozí") } }
                 Slot(64.dp) {
                     FilledIconButton(onClick = {
                         actions.run("pp", onDone = { delay(300); g.server.refreshSoon() }) { g.api.playPauseFor(m) }
-                    }, modifier = Modifier.size(56.dp)) {
+                    }, modifier = Modifier.size(56.dp), enabled = can) {
                         Icon(if (m?.playing == true) Icons.Default.Pause else Icons.Default.PlayArrow, if (m?.playing == true) "Pauza" else "Přehrát")
                     }
                 }
-                Slot(52.dp) { IconButton(modifier = Modifier.size(44.dp), onClick = { actions.run("next", onDone = { g.server.refreshSoon() }) { g.api.nextFor(m) } }) { Icon(Icons.Default.SkipNext, "Další") } }
+                Slot(52.dp) { IconButton(modifier = Modifier.size(44.dp), enabled = can, onClick = { actions.run("next", onDone = { g.server.refreshSoon() }) { g.api.nextFor(m) } }) { Icon(Icons.Default.SkipNext, "Další") } }
             }
             Spacer(Modifier.height(4.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                 Slot(52.dp) { FilledTonalIconButton(onClick = { go("library") }, modifier = Modifier.size(44.dp)) { Icon(Icons.AutoMirrored.Filled.QueueMusic, "Knihovna") } }
-                Slot(52.dp) { FilledTonalIconButton(modifier = Modifier.size(44.dp), onClick = { actions.run("stop", onDone = { g.server.refreshSoon() }) { g.api.stopFor(m) } }) { Icon(Icons.Default.Stop, "Zastavit") } }
+                Slot(52.dp) { FilledTonalIconButton(modifier = Modifier.size(44.dp), enabled = can, onClick = { actions.run("stop", onDone = { g.server.refreshSoon() }) { g.api.stopFor(m) } }) { Icon(Icons.Default.Stop, "Zastavit") } }
                 Slot(52.dp) { FilledTonalIconButton(onClick = { go("radio") }, modifier = Modifier.size(44.dp)) { Icon(Icons.Default.Radio, "Rádio") } }
             }
             if (shown != null) Text("Hlasitost $shown %", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -191,6 +199,7 @@ private fun itemName(i: JsonObject): String {
 @Composable
 fun LibraryScreen() {
     val g = LocalGraph.current
+    val can = mayPlay()
     val actions = rememberActions()
     var path by rememberSaveable { mutableStateOf("") }
     val lib = rememberLoad(path) { g.api.media("browse", path, timeoutMs = 20_000).objects().filter { it["directory"] != null || it["file"] != null } }
@@ -198,7 +207,7 @@ fun LibraryScreen() {
         item { Header(if (path.isEmpty()) "Knihovna" else raw(path.substringAfterLast('/'))) }
         if (path.isNotEmpty()) item { NavButton("Zpět", Icons.Default.ArrowUpward) { path = path.substringBeforeLast('/', "") } }
         if (path.isNotEmpty()) item {
-            ActionButton("Přehrát složku", Icons.Default.PlayArrow, primary = true) { actions.run("dir", "Přehrávám") { g.api.media("play_file", path, cls = RequestClass.UNSAFE) } }
+            ActionButton("Přehrát složku", Icons.Default.PlayArrow, enabled = can, primary = true) { actions.run("dir", "Přehrávám") { g.api.media("play_file", path, cls = RequestClass.UNSAFE) } }
         }
         when {
             lib.data == null && lib.error != null -> item { ErrorBox(lib.error) { lib.reload() } }
@@ -211,7 +220,7 @@ fun LibraryScreen() {
                 if (dir != null) NavButton(raw(itemName(i)), Icons.Default.Folder) { path = dir }
                 else {
                     val f = i["file"].str.orEmpty()
-                    ActionButton(raw(itemName(i)), Icons.Default.MusicNote, secondary = (i["duration"].double ?: i["time"].double)?.takeIf { it > 0 }?.let { mmss(it) }) {
+                    ActionButton(raw(itemName(i)), Icons.Default.MusicNote, enabled = can, secondary = (i["duration"].double ?: i["time"].double)?.takeIf { it > 0 }?.let { mmss(it) }) {
                         actions.run("lib", "Přehrávám") { g.api.media("play_track", f, cls = RequestClass.UNSAFE) }
                     }
                 }
@@ -223,6 +232,7 @@ fun LibraryScreen() {
 @Composable
 fun RadioScreen() {
     val g = LocalGraph.current
+    val can = mayPlay()
     val actions = rememberActions()
     val cfg = rememberLoad("radio") { g.api.config("media").obj }
     ListScreen {
@@ -235,7 +245,7 @@ fun RadioScreen() {
         }
         st.forEach { r ->
             val name = r["name"].str.orEmpty()
-            item { ActionButton(raw(name), Icons.Default.Radio) { actions.run("radio", "Hraje: ${raw(name)}") { g.api.media("play_radio", name, cls = RequestClass.UNSAFE) } } }
+            item { ActionButton(raw(name), Icons.Default.Radio, enabled = can) { actions.run("radio", "Hraje: ${raw(name)}") { g.api.media("play_radio", name, cls = RequestClass.UNSAFE) } } }
         }
     }
 }

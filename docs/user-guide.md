@@ -28,6 +28,10 @@ a historie krmení.
 ### Kamera
 - **Živý obraz**, přepnutí **Doma / Pryč** (Doma = soukromí, kamera neposílá obraz), snímek, uložení
   klipu, nahrávání.
+  - Dvojklep nebo roztažení dvěma prsty obraz přiblíží až 8×, přiblížený ho posouváš tažením.
+  - Klepnutí na obraz nebo **Celá obrazovka** ho ukáže na šířku přes celý displej. Zpět ho zavře.
+  - **Čas v obraze** vypíná a zapíná datum a čas vlevo dole v živém obraze, pro všechny, kdo se dívají. Tlačítko
+    vidí jen Admin.
 - **Mluvit** (interkom): podrž tlačítko a mluv, nebo na něj klepni a mluv do dalšího klepnutí. Hlas hraje z reproduktoru
   připojeného k Pi, kamera sama reproduktor nemá. Aplikace se při prvním stisku zeptá na mikrofon; mimo obrazovku
   kamery ho nikdy nezapíná. Poslech kamery je po tu dobu ztlumený. Potřebuje server z konce prosince 2026 nebo novější.
@@ -38,17 +42,18 @@ a historie krmení.
     nebo novější).
   - **Přednačítat záznamy**: předem stáhne 2 předchozí a 2 další záznamy, vždy až po tom, který si pustíš.
 - **Detekce pohybu → Oblasti detekce**: v obraze kamery obtáhni místa, která se mají hlídat, nebo naopak vynechat.
-- **Obraz**: ostření, expozice, jas, kontrast a frekvence sítě (v Evropě 50 Hz). **Datum a čas v obraze** přidá
-  vlevo dolů přímo do obrazu štítek, takže bude i ve snímcích a záznamech.
+- **Obraz**: ostření, expozice, jas, kontrast a frekvence sítě (v Evropě 50 Hz). **Datum a čas v záznamech** přidá
+  štítek vlevo dolů přímo do obrazu snímků, klipů a nahrávek. Mění ho jen Admin.
 - **Časová osa záznamů**: vyber den. Na ose jsou úseky s pohybem a snímky.
   - Přiblížení prsty (od celého dne až po 2 minuty), posun tažením, tlačítka **+**, **−** a
     **celý den**.
-  - Klepnutí na úsek přehraje klip přímo v aplikaci, hraje už během stahování. Dvojklep nebo roztažení prsty
-    přiblíží video až 8×.
+  - Klepnutí na úsek přehraje klip přímo v aplikaci, hraje už během stahování. Přiblížit a otevřít
+    přes celý displej jde stejně jako živý obraz, i snímky. Přes celý displej pokračují i další záznamy.
   - Po dohrání začne sám další záznam téhož dne. Když si dvakrát po sobě pustíš starší, budou samy pokračovat
     starší, po dvou novějších zase novější. Směr poznáš podle barevné šipky pod videem.
   - **Ukázat pohyb** pod videem vyznačí v obraze místa, kde se něco hýbe, a na posuvníku chvíle, kdy se to
-    stalo. Kreslí to jen aplikace, soubor se nemění. Počítá se podle současných oblastí a citlivosti detekce.
+    stalo. Hledá už během stahování a začíná tam, kde se zrovna díváš. Kreslí to jen aplikace, soubor se nemění.
+    Počítá se podle současných oblastí a citlivosti detekce.
   - **Stáhnout** uloží záznam do galerie telefonu (složka RPIcore), **Sdílet** ho pošle do jiné aplikace. Telefon ho přitom
     převede na běžné MP4 se zvukem, protože formát kamery jiné aplikace nepřehrají. U videa se nejdřív
     zeptá na kvalitu: **Původní**, **Střední** (asi poloviční soubor), nebo **Malá** (menší obraz, hodí se do zpráv).
@@ -77,6 +82,12 @@ a historie krmení.
   - **Tailscale (mytail)**: Funnel, LAN access, Exit node. Před riskantní změnou se aplikace zeptá.
   - **USB / DAC**: stav zvukové karty. **Opravit** ji obnoví bez restartu RPi. Když DAC na USB
     vůbec není, vytáhni konektor a pevně ho zasuň zpět; teprve potom restartuj RPi.
+- **Správa → Přístup**: co smí které zařízení. Nastavuje to jen Admin a platí to stejně v aplikaci, na hodinkách i v panelu.
+  - Role **Čtení** se jen dívá, **Editor** mění i nastavení, ale nic nespouští, nevypíná a nenahrává, **Admin** může
+    všechno. **Výchozí** mají zařízení, kterým zatím nikdo roli nedal, a **Vlastní** jsou oprávnění jen pro jedno zařízení.
+  - Co role smí, jde změnit: pro všechny moduly najednou, nebo pro každý zvlášť (**Vidět**, **Nastavení**, **Ovládat**).
+    Čtení tak může třeba měnit nastavení jen u kamery. **Obnovit výchozí** vrátí původní oprávnění.
+  - Co zařízení nesmí, je zašedlé se štítkem **Jen čtení**, a moduly, které nesmí ani vidět, v nabídce nejsou.
 - **WLED**: webové ovládání LED pásku v aplikaci a rychlý vypínač žárovky v horní liště.
 
 ### Oznámení

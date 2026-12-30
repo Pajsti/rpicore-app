@@ -188,7 +188,7 @@ class EventService : Service() {
             val st = g.settings.current
             val wantMotion = NotificationPolicy.isEnabled(Category.MOTION, st) && !sseActive
             val wantRec = NotificationPolicy.isEnabled(Category.CLIP, st)
-            if (s != null && s.running("camera") && s.can(Perm.VIEW_STREAM) && (wantMotion || wantRec)) {
+            if (s != null && s.running("camera") && s.can(Perm.VIEW_STREAM, "read:camera") && (wantMotion || wantRec)) {
                 try {
                     val info = g.api.cameraStatus()
                     val count = info["motion_count"].int
@@ -214,7 +214,7 @@ class EventService : Service() {
 
     /** Nejnovější snímek (server ho při pohybu ukládá sám; S-5 by dodalo přesný název). */
     private suspend fun latestSnapshot() = runCatching {
-        if (g.server.status.value?.can(Perm.FILES) != true) return@runCatching null
+        if (g.server.status.value?.can(Perm.FILES_VIEW) != true) return@runCatching null
         val f = g.api.files("snapshots")["files"].objects().firstOrNull() ?: return@runCatching null
         val bytes = g.client.bytes(g.api.downloadPath(f["path"].str ?: return@runCatching null, true))
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = 2 })
@@ -354,7 +354,7 @@ class WatchdogWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             }
             // I bez krmení („“), aby se ohlásilo hned to první.
             if (s.feeder != null) g.eventStore.setCursor(lastFeedTs = lf?.ts.orEmpty())
-            if (s.running("camera") && s.can(Perm.VIEW_STREAM)) {
+            if (s.running("camera") && s.can(Perm.VIEW_STREAM, "read:camera")) {
                 g.api.cameraStatus()["motion_count"].int?.let { c ->
                     StatusDiff.motion(g.eventStore.motionCount, c, s.host.hostname, System.currentTimeMillis())?.let(g.notifier::handle)
                     g.eventStore.setCursor(motionCount = c)

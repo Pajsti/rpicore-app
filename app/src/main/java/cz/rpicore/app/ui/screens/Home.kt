@@ -13,9 +13,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import cz.rpicore.app.core.i18n.I18n.raw
 import cz.rpicore.app.core.json.*
+import cz.rpicore.app.core.model.Perm
 import cz.rpicore.app.core.model.RuleCommands
 import cz.rpicore.app.ui.*
 import cz.rpicore.app.ui.components.*
+import cz.rpicore.app.ui.guard.AssistChip
+import cz.rpicore.app.ui.guard.Button
+import cz.rpicore.app.ui.guard.FilledTonalButton
+import cz.rpicore.app.ui.guard.Free
+import cz.rpicore.app.ui.guard.LocalMay
+import cz.rpicore.app.ui.guard.may
+import cz.rpicore.app.ui.guard.OutlinedButton
+import cz.rpicore.app.ui.guard.Switch
 import cz.rpicore.app.ui.i18n.tr
 import cz.rpicore.app.ui.theme.LocalSemantic
 import kotlinx.serialization.json.JsonObject
@@ -30,6 +39,8 @@ private fun sensorName(id: String) = id.substringAfter('.').let { SENSORS[it] ?:
 /** A number the way this language writes it, or a state such as "on". */
 private fun sensorValue(v: String?): String = v?.toDoubleOrNull()?.let {
     java.text.NumberFormat.getInstance(cz.rpicore.app.core.i18n.I18n.locale).apply { maximumFractionDigits = 2 }.format(it) } ?: raw(v ?: "—")
+
+private val SMARTHOME = listOf("config:smarthome")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -55,7 +66,7 @@ fun SmartHomeScreen() = ConfigModulePage("smarthome") { cfg, running, actions, r
     var url by remember { mutableStateOf(ha?.get("url").str ?: "http://homeassistant.local:8123") }
     var tok by remember { mutableStateOf(ha?.get("token").str.orEmpty()) }
     var ent by remember { mutableStateOf(ha?.get("entities").strings().joinToString("\n")) }
-    SectionCard("Home Assistant", Icons.Default.Home) {
+    SectionCard("Home Assistant", Icons.Default.Home, need = SMARTHOME) {
         ToggleRow("Propojení s Home Assistantem", haEn, { haEn = it })
         Field("URL", url, { url = it }, uri = true)
         Field("Long-lived token", tok, { tok = it }, password = true)
@@ -63,13 +74,13 @@ fun SmartHomeScreen() = ConfigModulePage("smarthome") { cfg, running, actions, r
         Buttons {
             Button(onClick = { actions.run("ha", "Uloženo – restartuj modul") { g.api.setConfig("smarthome", mapOf("ha.enabled" to haEn, "ha.url" to url, "ha.token" to tok,
                 "ha.entities" to ent.lines().map { it.trim() }.filter { it.isNotEmpty() })) } }) { Text("Uložit") }
-            OutlinedButton(onClick = { if (!running) actions.toast("Nejdřív spusť modul") else actions.run("hatest", "Home Assistant odpovídá ✓", refresh = false) { g.api.call("smarthome", "ha_get_state", "sun.sun", timeoutMs = 20_000) } }) { Text("Otestovat spojení") }
+            Free { OutlinedButton(onClick = { if (!running) actions.toast("Nejdřív spusť modul") else actions.run("hatest", "Home Assistant odpovídá ✓", refresh = false) { g.api.call("smarthome", "ha_get_state", "sun.sun", timeoutMs = 20_000) } }) { Text("Otestovat spojení") } }
         }
     }
     val dht = sen?.get("dht22").obj; val bmp = sen?.get("bmp280").obj
     val dhtEn = remember { Saved(dht?.get("enabled").bool == true) }
     val bmpEn = remember { Saved(bmp?.get("enabled").bool == true) }
-    SectionCard("Lokální senzory", Icons.Default.Thermostat) {
+    SectionCard("Lokální senzory", Icons.Default.Thermostat, need = SMARTHOME) {
         ToggleRow("DHT22 (teplota + vlhkost)", dhtEn.value, { on -> actions.save(dhtEn, on) { g.api.setConfig("smarthome", mapOf("sensors.dht22.enabled" to it)) } },
             "GPIO ${dht?.get("pin").str ?: "4"} · vyžaduje Adafruit_DHT")
         ToggleRow("BMP280 (teplota)", bmpEn.value, { on -> actions.save(bmpEn, on) { g.api.setConfig("smarthome", mapOf("sensors.bmp280.enabled" to it)) } },
@@ -81,7 +92,7 @@ fun SmartHomeScreen() = ConfigModulePage("smarthome") { cfg, running, actions, r
     var mp by remember { mutableStateOf(mq?.get("port").str ?: "1883") }
     var mu by remember { mutableStateOf(mq?.get("username").str.orEmpty()) }
     var mpw by remember { mutableStateOf(mq?.get("password").str.orEmpty()) }
-    SectionCard("MQTT", Icons.Default.Send) {
+    SectionCard("MQTT", Icons.Default.Send, need = SMARTHOME) {
         ToggleRow("Publikovat do MQTT", mqEn, { mqEn = it }, "Hodnoty senzorů → ${mq?.get("prefix").str ?: "rpicore"}/…")
         Field("Server", mh, { mh = it }); Field("Port", mp, { mp = it.filter(Char::isDigit) }, number = true)
         Field("Uživatel", mu, { mu = it }); Field("Heslo", mpw, { mpw = it }, password = true)
@@ -90,7 +101,7 @@ fun SmartHomeScreen() = ConfigModulePage("smarthome") { cfg, running, actions, r
     }
     var rn by remember { mutableStateOf("") }; var re by remember { mutableStateOf("") }; var ro by remember { mutableStateOf(">") }
     var rv by remember { mutableStateOf("") }; var ra by remember { mutableStateOf("") }
-    SectionCard("Pravidla", Icons.Default.Bolt) {
+    SectionCard("Pravidla", Icons.Default.Bolt, need = SMARTHOME) {
         val l = rules.data.orEmpty()
         if (l.isEmpty()) Empty(if (running) "Žádná pravidla" else "Modul neběží")
         l.forEach { r ->
@@ -127,7 +138,7 @@ fun AutomationScreen() = ConfigModulePage("automation") { cfg, running, actions,
 
     var outs by remember { mutableStateOf(gpio?.get("outputs").strings().joinToString(", ")) }
     var ins by remember { mutableStateOf(gpio?.get("inputs").strings().joinToString(", ")) }
-    SectionCard("GPIO piny", Icons.Default.Memory) {
+    SectionCard("GPIO piny", Icons.Default.Memory, need = listOf(Perm.CONSOLE)) {
         Field("Výstupy (BCM, čárkou)", outs, { outs = it }, placeholder = "18, 23")
         Field("Vstupy (BCM)", ins, { ins = it }, placeholder = "22")
         Note("Nepoužívej GPIO, který má krmítko (výchozí 17).", NoteKind.WARN)
@@ -135,7 +146,7 @@ fun AutomationScreen() = ConfigModulePage("automation") { cfg, running, actions,
     }
     var pin by remember { mutableStateOf("") }
     var readV by remember { mutableStateOf<String?>(null) }
-    SectionCard("Test GPIO", Icons.Default.Bolt) {
+    SectionCard("Test GPIO", Icons.Default.Bolt, need = listOf("modules:automation")) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Field("Pin", pin, { pin = it.filter(Char::isDigit); readV = null }, Modifier.width(96.dp), number = true)
             readV?.let { Text("= $it", fontWeight = FontWeight.Bold) }
@@ -157,7 +168,7 @@ fun AutomationScreen() = ConfigModulePage("automation") { cfg, running, actions,
     val offered = rememberLoad("c", enabled = running) { RuleCommands.parse(g.api.call("automation", "rule_commands")) }.data
     val commands = offered ?: remember { RuleCommands() }
     var draft by remember { mutableStateOf(RuleDraft()) }
-    SectionCard("Pravidla (KDYŽ → PAK)", Icons.Default.Bolt) {
+    SectionCard("Pravidla (KDYŽ → PAK)", Icons.Default.Bolt, need = listOf("config:automation")) {
         if (rules.isEmpty()) Empty("Žádná pravidla")
         rules.forEach { r ->
             val id = r["id"].str
@@ -168,7 +179,7 @@ fun AutomationScreen() = ConfigModulePage("automation") { cfg, running, actions,
                     actions.run("rd", "Smazáno", onDone = { rulesL.reload(); reload(); if (draft.id == id) draft = RuleDraft() }) { g.api.call("automation", "remove_rule", id, cls = IDEMP) } } })
             }
         }
-        if (rules.isNotEmpty() && offered != null) Text("Klepnutím na pravidlo ho upravíš.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (rules.isNotEmpty() && offered != null && LocalMay.current) Text("Klepnutím na pravidlo ho upravíš.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Divider()
         Text("Předvolby", style = MaterialTheme.typography.labelLarge)
         Buttons {
@@ -189,11 +200,12 @@ fun AutomationScreen() = ConfigModulePage("automation") { cfg, running, actions,
                 else g.api.call("automation", "add_rule", d.name, triggers.firstOrNull().orEmpty(), does.firstOrNull().orEmpty(), cls = UNSAFE_)
             }
         }
+        if (LocalMay.current && !may(Perm.CONSOLE)) Note("Pravidlo smí spouštět jen to, na co máš oprávnění.")
     }
 
     var sn by remember { mutableStateOf("") }; var sp by remember { mutableStateOf("") }; var pull by remember { mutableStateOf("up") }; var ht by remember { mutableStateOf("1000") }
     var presses by remember { mutableStateOf(List(4) { CommandState() }) }
-    SectionCard("Fyzická tlačítka", Icons.Default.GridView) {
+    SectionCard("Fyzická tlačítka", Icons.Default.GridView, need = listOf(Perm.CONSOLE)) {
         if (sws.isEmpty()) Empty("Žádná tlačítka")
         sws.forEach { s ->
             val id = s["id"].str

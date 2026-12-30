@@ -86,7 +86,7 @@ class WalkthroughTest {
         assertEquals("28. 12. 2026 17:17", fmtDate("2026-12-28T17:17:05"))
         assertEquals("—", fmtDate(""))
         assertEquals("3. 2. 7:05", fmtWhen("2020-02-03T07:05:00"))
-        assertEquals("Nemáš oprávnění: Režim kamery / pohyb", RpiError.Forbidden("motion").message)
+        assertEquals("Nemáš oprávnění: Režim kamery Doma / Pryč", RpiError.Forbidden("motion").message)
         I18n.lang = "en"
         assertEquals("28 Dec 2026, 17:17", fmtDate("2026-12-28T17:17:05"))
         assertEquals("3 Feb 7:05", shown(fmtWhen("2020-02-03T07:05:00")))

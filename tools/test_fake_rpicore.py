@@ -208,7 +208,37 @@ class TestPerms(Base):
         self.assertEqual(st["perms"], [])
         self.assertNotIn("media", st)
         code, d = c.call("media", "play")
-        self.assertEqual((code, d["perm"]), (403, "modules"))
+        self.assertEqual((code, d["perm"], d["module"]), (403, "modules", "media"))
+
+
+class TestRoles(Base):
+    flags = ("--mode", "acl", "--role", "editor")
+
+    def test_editor_changes_settings_but_runs_nothing(self):
+        c = Client()
+        c.login()
+        st = c.j("/api/status")[1]
+        self.assertEqual((st["role"], "modules" in st["perms"], "media" in st), ("editor", False, True))
+        self.assertEqual(c.j("/api/config/camera", {"motion.zones": []})[0], 200)
+        self.assertEqual(c.j("/api/config/camera", {"timestamp_live": True})[1]["perm"], "admin")
+        for path, body in (("/api/module", {"module": "media", "action": "stop"}), ("/api/shell", {"cmd": "id"}),
+                           ("/api/system", {"action": "reboot"}), ("/api/acl/role", {"role": "read", "perms": []})):
+            self.assertEqual(c.j(path, body)[0], 403, path)
+
+
+class TestOwnRights(Base):
+    flags = ("--mode", "acl", "--perms", "config:camera,admin")
+
+    def test_right_for_one_module_and_changed_roles(self):
+        c = Client()
+        c.login()
+        self.assertEqual(c.j("/api/config/camera")[0], 200)
+        self.assertEqual(c.j("/api/config/media")[1]["module"], "media")
+        self.assertTrue(c.j("/api/acl/role", {"role": "read", "perms": ["read", "config:media"]})[1]["ok"])
+        self.assertEqual(c.j("/api/acl")[1]["roles"]["read"], {"perms": ["read", "config:media"], "changed": True})
+        self.assertFalse(c.j("/api/acl/set", {"ip": "192.168.1.50", "role": "read"})[1]["ok"])     # the last admin
+        self.assertTrue(c.j("/api/acl/set", {"ip": "127.0.0.1", "role": "read"})[1]["ok"])
+        self.assertEqual(c.j("/api/config/media")[0], 200)
 
 
 class TestS1(Base):

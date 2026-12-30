@@ -18,6 +18,7 @@ import cz.rpicore.app.ui.i18n.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,9 +45,14 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import cz.rpicore.app.AppGraph
 import cz.rpicore.app.ui.LocalGraph
+import cz.rpicore.app.ui.components.Zoom
+import cz.rpicore.app.ui.i18n.tr
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.InputStream
 import java.time.LocalDateTime
@@ -101,31 +107,40 @@ suspend fun decodeBitmap(bytes: ByteArray): ImageBitmap? = withContext(Dispatche
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
 }
 
+/** Obrázek ze serveru, který se může teprve stahovat. */
+@Stable
+class ServerPicture { var img by mutableStateOf<ImageBitmap?>(null); var failed by mutableStateOf(false) }
+
 /** Obrázek ze serveru (snímek kamery, náhled souboru); [refreshMs] > 0 = periodicky obnovovat jen při viditelnosti. */
 @Composable
-fun ServerImage(path: String, modifier: Modifier = Modifier, refreshMs: Long = 0, contentScale: ContentScale = ContentScale.Fit, fallback: String = "Obraz není k dispozici") {
+fun rememberServerPicture(path: String, refreshMs: Long = 0): ServerPicture {
     val g = LocalGraph.current
-    var img by remember(path) { mutableStateOf<ImageBitmap?>(null) }
-    var failed by remember(path) { mutableStateOf(false) }
+    val p = remember(path) { ServerPicture() }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(path, refreshMs) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            if (refreshMs <= 0 && img != null) return@repeatOnLifecycle     // návrat do aplikace: obrázek už tu je
+            if (refreshMs <= 0 && p.img != null) return@repeatOnLifecycle     // návrat do aplikace: obrázek už tu je
             while (true) {
                 val sep = if ('?' in path) '&' else '?'
                 val b = runCatching { g.client.bytes("$path${sep}t=${System.currentTimeMillis()}") }.getOrNull()
                 val bm = b?.let { decodeBitmap(it) }
-                if (bm != null) { img = bm; failed = false } else if (img == null) failed = true
+                if (bm != null) { p.img = bm; p.failed = false } else if (p.img == null) p.failed = true
                 if (refreshMs <= 0) break
                 delay(refreshMs)
             }
         }
     }
+    return p
+}
+
+@Composable
+fun ServerImage(path: String, modifier: Modifier = Modifier, refreshMs: Long = 0, contentScale: ContentScale = ContentScale.Fit, fallback: String = "Obraz není k dispozici") {
+    val p = rememberServerPicture(path, refreshMs)
     Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
-        val i = img
+        val i = p.img
         when {
             i != null -> Image(i, null, Modifier.fillMaxSize(), contentScale = contentScale)
-            failed -> CamMessage(fallback)
+            p.failed -> CamMessage(fallback)
             else -> androidx.compose.material3.CircularProgressIndicator(Modifier.size(28.dp))
         }
     }
@@ -142,21 +157,29 @@ fun CamMessage(text: String, onBlack: Boolean = false) = Column(Modifier.padding
 @Composable
 fun CamBox(text: String, modifier: Modifier) = Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) { CamMessage(text) }
 
+/** Živý obraz kamery. Na stránce i přes celý displej je to jeden a ten samý stream. */
+@Stable
+class LiveVideo {
+    var img by mutableStateOf<ImageBitmap?>(null); internal set
+    var err by mutableStateOf<String?>(null); internal set
+    /** Je místo pro obraz na stránce vidět, nebo je odrolované? */
+    internal var onScreen by mutableStateOf(true)
+}
+
 /**
- * Živý MJPEG (`/rpicore/videostream/mjpeg`) – multipart se čte po snímcích podle značek JPEG SOI/EOI,
- * takže nezáleží na hlavičkách částí. Stream běží jen při viditelné obrazovce; po chybě se po 3 s obnoví.
+ * MJPEG (`/rpicore/videostream/mjpeg`) – multipart se čte po snímcích podle značek JPEG SOI/EOI, takže nezáleží na
+ * hlavičkách částí. Běží, jen když je kamera zapnutá ([on]) a obraz vidět ([full] = přes celý displej); po chybě se po
+ * 3 s obnoví.
  */
 @Composable
-fun MjpegView(path: String, modifier: Modifier = Modifier, active: Boolean = true, problem: String? = null, onError: (String?) -> Unit = {}) {
+fun rememberLiveVideo(path: String, on: Boolean, full: Boolean): LiveVideo {
     val g = LocalGraph.current
-    var img by remember { mutableStateOf<ImageBitmap?>(null) }
-    var err by remember { mutableStateOf<String?>(null) }
+    val v = remember { LiveVideo() }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    // Když obraz není vidět (odrolovaný, nebo je místo něj celá obrazovka), stream se po chvilce vypne.
-    var onScreen by remember { mutableStateOf(true) }
-    var run by remember { mutableStateOf(true) }
-    LaunchedEffect(onScreen && active) {
-        val want = onScreen && active
+    val want = on && (full || v.onScreen)
+    var run by remember { mutableStateOf(on) }
+    LaunchedEffect(on) { if (!on) v.img = null }            // po zapnutí by poslední obraz vypadal jako živý
+    LaunchedEffect(want) {
         if (!want) delay(1_500)
         run = want
     }
@@ -165,23 +188,36 @@ fun MjpegView(path: String, modifier: Modifier = Modifier, active: Boolean = tru
             while (isActive) {
                 try {
                     g.client.stream("$path${if ('?' in path) '&' else '?'}t=${System.currentTimeMillis()}", readTimeoutMs = 15_000) { r ->
-                        readJpegFrames(r.body.byteStream()) { bytes ->
-                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { img = it.asImageBitmap(); if (err != null) { err = null; onError(null) } }
+                        coroutineScope {
+                            // Kreslí se jen nejnovější snímek. Kdyby se čekalo na každý, pomalejší telefon by ukazoval čím dál starší obraz.
+                            val newest = Channel<ByteArray>(Channel.CONFLATED)
+                            launch(Dispatchers.Default) {
+                                for (b in newest) BitmapFactory.decodeByteArray(b, 0, b.size)?.let { v.img = it.asImageBitmap(); v.err = null }
+                            }
+                            readJpegFrames(r.body.byteStream()) { newest.trySend(it) }
                         }
                     }
                 } catch (e: kotlinx.coroutines.CancellationException) { throw e
-                } catch (e: Exception) { err = "Stream nedostupný"; onError(err) }
+                } catch (e: Exception) { v.err = "Stream nedostupný" }
                 delay(3_000)
             }
         }
     }
-    Box(modifier.onGloballyPositioned { onScreen = !it.boundsInWindow().isEmpty }.background(androidx.compose.ui.graphics.Color.Black), contentAlignment = Alignment.Center) {
-        val i = img
-        // The connection stays open even when the camera gives nothing; the last picture would look like a live one.
-        if (problem != null) CamMessage(problem, onBlack = true)
-        else if (i != null) Image(i, "Živý obraz z kamery", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-        else if (err != null) CamMessage(err!!, onBlack = true) else androidx.compose.material3.CircularProgressIndicator(Modifier.size(28.dp))
-    }
+    return v
+}
+
+/** Tohle místo na stránce ukazuje obraz [v]. */
+fun Modifier.shows(v: LiveVideo) = onGloballyPositioned { v.onScreen = !it.boundsInWindow().isEmpty }
+
+/** Obraz [v], nebo proč není; [problem] = co s kamerou hlásí server. */
+@Composable
+fun LivePicture(v: LiveVideo, problem: String?, zoom: Zoom) {
+    val i = v.img
+    zoom.aspect = i?.run { width.toFloat() / height }
+    // The connection stays open even when the camera gives nothing; the last picture would look like a live one.
+    if (problem != null) CamMessage(problem, onBlack = true)
+    else if (i != null) Image(i, tr("Živý obraz z kamery"), Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+    else if (v.err != null) CamMessage(v.err!!, onBlack = true) else androidx.compose.material3.CircularProgressIndicator(Modifier.size(28.dp))
 }
 
 private suspend fun readJpegFrames(input: InputStream, onFrame: (ByteArray) -> Unit) {

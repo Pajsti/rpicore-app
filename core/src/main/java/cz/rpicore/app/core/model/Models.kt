@@ -14,26 +14,59 @@ import cz.rpicore.app.core.json.strings
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
-/** Oprávnění serveru (`ALL_PERMS` v IPACLManager). */
+/**
+ * Oprávnění serveru (`webui/rights.py`, stejné názvy i pořadí). [READ], [CONFIG] a [MODULES] jdou dát i jen pro jeden
+ * modul: `config:camera`.
+ */
 object Perm {
-    const val VIEW_STREAM = "view_stream"
-    /** Mluvit do reproduktoru u kamery (starší server ho nezná). */
-    const val TALK = "talk"
-    const val CONSOLE = "console"
-    const val MODULES = "modules"
+    const val READ = "read"
     const val CONFIG = "config"
-    const val FILES = "files"
+    const val MODULES = "modules"
+    const val VIEW_STREAM = "view_stream"
+    const val TALK = "talk"
     const val RECORDING = "recording"
     const val SNAPSHOT = "snapshot"
     const val MOTION = "motion"
-    const val CAST = "cast"
+    const val FILES_VIEW = "files_view"
+    const val FILES = "files"
     const val FEEDER = "feeder"
-    val ALL = listOf(VIEW_STREAM, TALK, CONSOLE, MODULES, CONFIG, FILES, RECORDING, SNAPSHOT, MOTION, CAST, FEEDER)
-    val LABELS = mapOf(
-        VIEW_STREAM to "Stream kamery", TALK to "Interkom", CONSOLE to "Konzole / logy", MODULES to "Správa modulů", CONFIG to "Konfigurace",
-        FILES to "Soubory", RECORDING to "Nahrávání", SNAPSHOT to "Snímky", MOTION to "Režim kamery / pohyb",
-        CAST to "Google Cast", FEEDER to "Krmítko",
+    const val CAST = "cast"
+    const val LOGS = "logs"
+    const val SYSTEM = "system"
+    const val CONSOLE = "console"
+    const val ADMIN = "admin"
+    private val LABELS = mapOf(
+        READ to "Vidět stav a nastavení", CONFIG to "Měnit nastavení", MODULES to "Ovládat a spouštět", VIEW_STREAM to "Stream kamery",
+        TALK to "Interkom", RECORDING to "Nahrávání", SNAPSHOT to "Snímky", MOTION to "Režim kamery Doma / Pryč",
+        FILES_VIEW to "Prohlížet záznamy", FILES to "Mazat záznamy", FEEDER to "Krmítko", CAST to "Google Cast", LOGS to "Logy",
+        SYSTEM to "Restart a systém", CONSOLE to "Terminál a příkazy", ADMIN to "Správa přístupu",
     )
+    val ALL = LABELS.keys.toList()
+
+    /** Oprávnění, které je součástí jiných: kdo má jedno z nich, má i tohle. */
+    private val PART_OF = mapOf(READ to listOf(CONFIG, MODULES), FILES_VIEW to listOf(FILES), LOGS to listOf(CONSOLE), SYSTEM to listOf(CONSOLE))
+
+    fun label(perm: String) = LABELS[perm.substringBefore(':')] ?: perm
+
+    /** Je mezi tím, co někdo smí ([have]), oprávnění [need]? */
+    fun allows(have: Collection<String>, need: String): Boolean {
+        val module = need.substringAfter(':', "")
+        val right = need.substringBefore(':')
+        return (listOf(right) + PART_OF[right].orEmpty()).any { it in have || module.isNotEmpty() && "$it:$module" in have }
+    }
+
+    /** Oprávnění od serveru, který ještě nemá role: stejné názvy tam dovolovaly víc. */
+    internal fun fromOld(have: Set<String>) = if (CONFIG in have) have + ADMIN else have
+}
+
+/** Role zařízení; co smí, určuje server (`webui/rights.py`) a jde to na něm změnit. */
+enum class Role(val id: String, val label: String, val about: String) {
+    READ("read", "Čtení", "Jen se dívá. Nic nemění a nic nespouští."),
+    EDITOR("editor", "Editor", "Mění nastavení, ale nic nespouští, nevypíná a nenahrává."),
+    ADMIN("admin", "Admin", "Může všechno. Doma a přes Tailscale nepotřebuje heslo."),
+    DEFAULT("default", "Výchozí", "Zařízení, kterým zatím nikdo nedal jinou roli."),
+    CUSTOM("custom", "Vlastní", "Oprávnění jen pro tohle zařízení.");
+    companion object { fun of(id: String?) = entries.firstOrNull { it.id == id } }
 }
 
 /** Names of the server's modules, the same as in the panel. */
@@ -240,12 +273,22 @@ data class Status(
 ) {
     /** Where the server put a `config.yaml` that it couldn't read; it runs with the last good one. */
     val configBroken get() = raw["config_broken"].str?.takeIf { it.isNotBlank() }
-    fun can(perm: String?) = perm == null || perm in perms
+    /** Role zařízení, null = starší server role nemá. */
+    val role get() = Role.of(raw["role"].str)
+    /** Smí tohle zařízení aspoň jedno z [needs]? null = oprávnění není potřeba. */
+    fun can(vararg needs: String?) = needs.any { it == null || Perm.allows(perms, it) }
+    /** Je pro tohle zařízení na stránce modulu co vidět? */
+    fun sees(module: String) = can("${Perm.READ}:$module") || SEES[module].orEmpty().any { can(it) }
     fun module(name: String): ModuleInfo = modules[name] ?: ModuleInfo(name, ModStatus.NOT_LOADED, "", "", autostart[name] ?: false, false)
     fun running(name: String) = modules[name]?.status == ModStatus.RUNNING
     val autostart: Map<String, Boolean> get() = raw["autostart"].obj?.mapValues { it.value.bool == true } ?: emptyMap()
 
     companion object {
+        private val SEES = mapOf(
+            "fishfeeder" to listOf(Perm.FEEDER), "googlecast" to listOf(Perm.CAST),
+            "camera" to listOf(Perm.VIEW_STREAM, Perm.TALK, Perm.RECORDING, Perm.SNAPSHOT, Perm.MOTION, Perm.FILES_VIEW),
+        )
+
         fun parse(j: JsonElement, now: Long = System.currentTimeMillis()): Status {
             val o = j.obj ?: JsonObject(emptyMap())
             val mods = o["modules"].obj?.mapValues { (name, m) ->
@@ -262,7 +305,7 @@ data class Status(
                 feeder = FeederState.parse(o["feeder"]),
                 media = MediaState.parse(o["media"], now),
                 climate = Climate.parse(o["climate"]),
-                perms = o["perms"].strings().toSet(),
+                perms = o["perms"].strings().toSet().let { if (o["role"].str == null) Perm.fromOld(it) else it },
                 isAdmin = o["is_admin"].bool == true,
                 clientIp = o["client_ip"].str.orEmpty(),
                 fetchedAtMs = now,

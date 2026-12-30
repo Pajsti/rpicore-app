@@ -1,6 +1,12 @@
 package cz.rpicore.app.ui.screens
 
 import android.graphics.BitmapFactory
+import android.os.Process
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -8,8 +14,22 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
+import cz.rpicore.app.core.json.double
 import cz.rpicore.app.core.media.ClipFile
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
 import java.util.BitSet
+import java.util.concurrent.ConcurrentSkipListMap
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -144,37 +164,150 @@ class MotionScan(private val mask: BooleanArray, private val gh: Int, private va
     }
 }
 
+/** Nastavení detekce, podle kterého se pohyb hledá. */
+data class MotionSetup(val zones: List<Zone> = emptyList(), val sensitivity: Double = 25.0) {
+    companion object {
+        /** [motion] = část `motion` z nastavení kamery. */
+        fun of(motion: JsonObject?) = MotionSetup(Zone.parse(motion?.get("zones")), motion?.get("sensitivity").double ?: 25.0)
+    }
+}
+
+/** Snímky záznamu, který se může teprve stahovat. */
+interface Frames {
+    val size: Int
+    /** Víc jich už nebude. */
+    val complete: Boolean
+    val durationMs: Long
+    fun time(i: Int): Long
+    /** Obraz v mřížce, nebo null, když ho přečíst nejde. Volá se z víc vláken najednou. */
+    fun grid(i: Int): Grid?
+
+    /** Jas po buňkách a místo, kde je v obraze datum a čas. */
+    class Grid(val luma: IntArray, val height: Int, val stamp: () -> MotionMap.Stamp?)
+}
+
 /** Víc porovnání se v jednom záznamu nedělá; dlouhé nahrávky se projdou řidčeji. */
 private const val MAX_CHECKS = 4000
+/** Kolik snímků se připravuje najednou. */
+private const val BATCH = 8
+/** O kolik smí být přehrávané místo napřed, než se hledání přesune za ním. */
+private const val AHEAD_MS = 3_000L
 
-/** Projde celý záznam a po každém snímku ohlásí, jestli a kde je v něm pohyb. */
-fun findMotion(clip: ClipFile, zones: List<Zone>, sensitivity: Double, onFrame: (Int, MotionAt?) -> Unit) {
-    val opts = BitmapFactory.Options()
+/**
+ * Hledá, kde se v záznamu hýbe obraz. Na to, co se ještě nestáhlo, čeká. Když se přehrává jinde ([watching] = číslo
+ * snímku), pokračuje nejdřív tam. [report] dostane nově nalezený pohyb a kolik snímků už je prohledaných.
+ */
+suspend fun findMotion(frames: Frames, setup: MotionSetup, watching: () -> Int, workers: CoroutineDispatcher = Dispatchers.Default,
+                       report: (Map<Int, MotionAt>, Int) -> Unit) = coroutineScope {
+    val done = BitSet()
+    var mask: BooleanArray? = null
     var scan: MotionScan? = null
-    var gh = 0
-    var width = 0
-    var height = 0
-    for (i in 0 until clip.size step max(1, (clip.size + MAX_CHECKS - 1) / MAX_CHECKS)) {
-        val time = clip.time(i)
-        val jpeg = clip.jpeg(i) ?: continue
-        if (gh == 0) {
-            BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, opts.apply { inJustDecodeBounds = true })
-            opts.inJustDecodeBounds = false
-            if (opts.outWidth <= 0) continue                      // poškozený snímek
-            width = opts.outWidth
-            height = opts.outHeight
-            gh = MotionMap.gridHeight(width, height)
-            // zmenšení přímo při dekódování JPEG je rychlé (Pi dělá totéž)
-            opts.inSampleSize = listOf(8, 4, 2, 1).first { width / it >= MotionMap.W || it == 1 }
+    var from = 0                                    // odkud se teď jde…
+    var i = 0                                       // …a kde to je
+    var last: Long? = null
+    while (true) {
+        val all = frames.complete                   // před počtem snímků, ať se nevynechají ty poslední
+        val size = frames.size
+        val w = watching()
+        val elsewhere = w < size && !done[w] && (w < from || i in 0 until w && frames.time(w) - frames.time(i) > AHEAD_MS)
+        if (elsewhere || i >= size || i >= from && done[i]) {
+            val next = done.nextClearBit(if (elsewhere) w else 0)
+            if (next >= size) { if (all) return@coroutineScope; delay(50); continue }
+            if (next != i) {
+                from = next; i = next; scan = null; last = null
+                // kousek před tím se projde znovu, ať se mají první snímky s čím porovnat
+                while (i > 0 && frames.time(i) > frames.time(from) - MotionMap.BACK_MS) i--
+            }
         }
-        val b = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, opts) ?: continue
+        val gap = frames.durationMs / MAX_CHECKS
+        val batch = ArrayList<Int>(BATCH)
+        while (i < size && batch.size < BATCH && (i < from || !done[i])) {
+            val t = frames.time(i)
+            if (last.let { it == null || t - it >= gap }) { batch += i; last = t }
+            i++
+        }
+        val grids = batch.map { k -> async(workers) { frames.grid(k) } }.awaitAll()
+        val found = HashMap<Int, MotionAt>()
+        batch.zip(grids).forEach { (k, g) ->
+            if (g == null) return@forEach
+            val m = mask ?: MotionMap.mask(setup.zones, g.height, g.stamp()).also { mask = it }
+            val s = scan ?: MotionScan(m, g.height, setup.sensitivity).also { scan = it }
+            s.next(frames.time(k), g.luma)?.let { if (k >= from) found[k] = it }
+        }
+        if (i > from) done.set(from, i)
+        report(found, done.cardinality())
+    }
+}
+
+/** Vlákna pro hledání. Přehrávání téhož záznamu má přednost: nechají mu dvě jádra a běží s nižší prioritou. */
+private val searchers = max(2, Runtime.getRuntime().availableProcessors() - 2).let { n ->
+    ThreadPoolExecutor(n, n, 5, TimeUnit.SECONDS, LinkedBlockingQueue()) { job ->
+        Thread({ Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND - 1); job.run() }, "motion")
+    }.apply { allowCoreThreadTimeOut(true) }.asCoroutineDispatcher()
+}
+
+/** Snímky záznamu [clip]. */
+private class ClipFrames(private val clip: ClipFile) : Frames {
+    override val size get() = clip.size
+    override val complete get() = clip.complete
+    override val durationMs get() = clip.durationMs
+    override fun time(i: Int) = clip.time(i)
+
+    override fun grid(i: Int): Frames.Grid? {
+        val jpeg = clip.jpeg(i) ?: return null
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, o)
+        val w = o.outWidth
+        val h = o.outHeight
+        if (w <= 0) return null                               // poškozený snímek
+        // zmenšení přímo při dekódování JPEG je rychlé (Pi dělá totéž)
+        val b = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, o.apply {
+            inJustDecodeBounds = false
+            inSampleSize = listOf(8, 4, 2, 1).first { w / it >= MotionMap.W || it == 1 }
+        }) ?: return null
+        val gh = MotionMap.gridHeight(w, h)
         val px = IntArray(b.width * b.height)
         b.getPixels(px, 0, b.width, 0, 0, b.width, b.height)
         val luma = MotionMap.luma(px, b.width, b.height, gh)
-        val s = scan ?: MotionScan(MotionMap.mask(zones, gh, MotionMap.stamp(luma, gh, width, height)), gh, sensitivity).also { scan = it }
-        onFrame(i, s.next(time, luma))
         b.recycle()
+        return Frames.Grid(luma, gh) { MotionMap.stamp(luma, gh, w, h) }
     }
+}
+
+/** Kde se hýbe obraz v záznamu [clip]. Plní se postupně, jak se snímky stahují a procházejí. */
+@Stable
+class Motions(private val clip: ClipFile) {
+    private val found = ConcurrentSkipListMap<Int, MotionAt>()
+    private var news by mutableIntStateOf(0)                    // nově nalezený pohyb se má hned ukázat
+    /** Jaká část záznamu už je prohledaná; 1 = celý. */
+    var searched by mutableFloatStateOf(0f); private set
+
+    val none: Boolean get() { news; return found.isEmpty() }
+    val frames: Set<Int> get() { news; return found.keys }
+
+    /** Pohyb ve snímku [frame]. Zvýraznění po posledním pohybu chvíli zůstane, ať neproblikává. */
+    fun at(frame: Int): MotionAt? {
+        news
+        return found.floorEntry(frame)?.takeIf { clip.time(it.key) >= clip.time(frame) - HOLD_MS }?.value
+    }
+
+    fun clear() { found.clear(); searched = 0f; news++ }
+
+    suspend fun search(setup: MotionSetup, watching: () -> Int) {
+        clear()
+        withContext(searchers) {
+            findMotion(ClipFrames(clip), setup, watching, searchers) { new, n ->
+                new.values.forEach { it.boxes }                 // rámečky připravit tady, ne až při kreslení
+                found += new
+                val loaded = if (clip.complete || clip.durationMs <= 0) 1f else (clip.loadedMs.toFloat() / clip.durationMs).coerceAtMost(1f)
+                searched = (n.toFloat() / clip.size * loaded).coerceAtMost(.99f)
+                news++
+            }
+        }
+        searched = 1f
+    }
+
+    private companion object { const val HOLD_MS = 700L }
 }
 
 val MotionColor = Color(0xFFFFB020)

@@ -33,6 +33,10 @@ pulse timing and the feeding history.
 ### Kamera (Camera)
 - **Živý obraz** (live view); **Doma / Pryč** (home / away) mode, where *Doma* means privacy and the
   camera sends no picture; snapshot, save clip, recording.
+  - Double-tap or pinch to zoom up to 8×, then drag to move around.
+  - Tap the picture or **Celá obrazovka** (full screen) to show it sideways over the whole display. Back closes it.
+  - **Čas v obraze** (time in the picture) switches the date and time at the bottom left of the live picture on or off,
+    for everybody who watches. Only an Admin sees the button.
 - **Mluvit** (talk, the intercom): hold the button and talk, or tap it and talk until the next tap. Your voice plays from
   a speaker connected to the Pi; the camera itself has none. The app asks for the microphone at the first press and never
   turns it on outside the camera screen. Listening is muted meanwhile. Needs a server from the end of December 2026 or newer.
@@ -46,16 +50,18 @@ pulse timing and the feeding history.
 - **Detekce pohybu → Oblasti detekce** (detection zones): draw around places to watch (*Hlídat*) or ignore
   (*Nehlídat*) in the camera picture.
 - **Obraz** (picture): focus, exposure, brightness, contrast and mains frequency (50 Hz in Europe). **Datum a čas v
-  obraze** (date and time in the picture) adds a label at the bottom left, so snapshots and recordings have it too.
+  záznamech** (date and time in recordings) adds a label at the bottom left of the picture in snapshots, clips and
+  recordings. Only an Admin changes it.
 - **Timeline of recordings**: pick a day. The timeline shows stretches with motion, and snapshots.
   - Pinch to zoom (from the whole day down to 2 minutes), drag to move, or use **+**, **−** and
     **celý den** (whole day).
-  - Tap a stretch to play the clip inside the app; it plays while it's still downloading. Double-tap or pinch the
-    video to zoom up to 8×.
+  - Tap a stretch to play the clip inside the app; it plays while it's still downloading. Zoom and full
+    screen work like in the live picture, for snapshots too. In full screen the next recordings follow as well.
   - When it ends, the next recording of that day starts. Go to an older one twice in a row and older ones will
     follow; two newer ones switch it back. The coloured arrow under the video shows the direction.
   - **Ukázat pohyb** (show motion) under the video marks the places that move in the picture, and the moments
-    on the slider. Only the app draws it, the file stays as it is. It uses the current zones and sensitivity.
+    on the slider. It searches while the clip downloads and starts where you are watching. Only the app draws it, the
+    file stays as it is. It uses the current zones and sensitivity.
   - **Stáhnout** (download) saves the recording to the phone's gallery (folder RPIcore), **Sdílet** (share) sends it to
     another app. The phone converts it to an ordinary MP4 with sound, because other apps can't play the camera's format.
     For a video it asks for the quality first: **Původní** (original), **Střední** (medium, about half the file) or
@@ -87,6 +93,16 @@ pulse timing and the feeding history.
   - **USB / DAC**: the state of the USB sound card. **Opravit** (repair) reloads it without
     restarting the Pi. If the DAC isn't on USB at all, unplug the connector and push it firmly back
     in; only then restart the Pi.
+- **Správa → Přístup** (admin → access): what each device may do. Only an Admin sets it, and it applies in the app, on the
+  watch and in the dashboard alike.
+  - The role **Čtení** (read) only looks, **Editor** also changes settings, but starts, turns off and records nothing,
+    **Admin** may do everything. **Výchozí** (default) is for devices nobody has given a role yet, **Vlastní** (custom)
+    are permissions for a single device.
+  - You can change what a role may do: for all modules at once or for each one (**Vidět** see, **Nastavení** settings,
+    **Ovládat** control). So read can, for example, change the settings of the camera only. **Obnovit výchozí** puts the
+    original permissions back.
+  - What a device may not do is greyed out with a **Jen čtení** (read only) badge, and modules it may not even see are
+    missing from the menu.
 - **WLED**: the LED strip's web controls inside the app, plus a quick bulb switch in the top bar.
 
 ### Notifications

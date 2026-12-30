@@ -27,6 +27,16 @@ import cz.rpicore.app.ui.theme.LocalSemantic
 import cz.rpicore.app.core.json.arr
 import cz.rpicore.app.core.json.long
 import cz.rpicore.app.core.json.double
+import cz.rpicore.app.ui.guard.Button
+import cz.rpicore.app.ui.guard.FilledIconButton
+import cz.rpicore.app.ui.guard.FilledTonalButton
+import cz.rpicore.app.ui.guard.FilterChip
+import cz.rpicore.app.ui.guard.IconButton
+import cz.rpicore.app.ui.guard.may
+import cz.rpicore.app.ui.guard.Only
+import cz.rpicore.app.ui.guard.SegmentedButton
+import cz.rpicore.app.ui.guard.Slider
+import cz.rpicore.app.ui.guard.TextButton
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -39,7 +49,7 @@ fun OverviewScreen() {
     val actions = rememberActions()
     val nav = LocalNav.current
     val sem = LocalSemantic.current
-    val running = st.modules.values.count { it.status == ModStatus.RUNNING }
+    val running = st.modules.count { (n, m) -> m.status == ModStatus.RUNNING && st.sees(n) }
 
     Column {
         Text(raw(st.host.hostname.ifBlank { "RPIcore" }), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
@@ -66,22 +76,22 @@ fun OverviewScreen() {
 
     st.climate?.let { ClimateWidget(it) }
 
-    if ("fishfeeder" in st.available && st.can(Perm.FEEDER)) FeederWidget(st, actions)
+    if ("fishfeeder" in st.available && st.sees("fishfeeder")) FeederWidget(st, actions)
     if (st.running("camera") && st.can(Perm.VIEW_STREAM)) SectionCard("Kamera", Icons.Default.Videocam, actions = { TextButton(onClick = { nav("camera") }) { Text("Otevřít") } }) {
         val box = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(MaterialTheme.shapes.medium)
         val problem = st.camera?.problem
         if (problem != null) CamBox(problem, box) else ServerImage("/rpicore/snapshot", box, refreshMs = 8_000, fallback = "Kamera teď neposílá obraz")
     }
-    if (st.running("media") && st.can(Perm.MODULES)) MediaWidget(actions)
+    if (st.running("media") && st.sees("media")) MediaWidget(actions)
 
-    val all = (st.available + st.modules.keys).toSet().filter { it != "tailscale" }
+    val all = (st.available + st.modules.keys).toSet().filter { it != "tailscale" && st.sees(it) }
         .sortedWith(compareByDescending<String> { st.running(it) }.then(Modules.byTitle))
-    SectionCard("Moduly", Icons.Default.Apps, subtitle = "$running běží / ${all.size}") {
+    if (all.isNotEmpty()) SectionCard("Moduly", Icons.Default.Apps, subtitle = "$running běží / ${all.size}") {
         for (n in all) {
             val m = st.module(n)
             ListRow(Pages.moduleTitle(n) + if (m.autoStart || st.autostart[n] == true) " ★" else "", m.status.label, Pages.moduleIcon(n),
                 iconTint = statusColor(m.status), onClick = { nav(Pages.moduleRoute(n)) }) {
-                if (st.can(Perm.MODULES) && n != "webui") {
+                if (n != "webui" && st.can("modules:$n")) {
                     if (m.status == ModStatus.RUNNING) SmallIconButton(Icons.Default.Stop, "Zastavit", { actions.run("mod:$n", "${Pages.moduleTitle(n)}: zastaveno") { g.api.module("stop", n) } }, enabled = !actions.isBusy("mod:$n"))
                     else SmallIconButton(Icons.Default.PlayArrow, "Spustit", { actions.run("mod:$n", "${Pages.moduleTitle(n)}: spuštěno") { g.api.module("start", n) } }, sem.ok, enabled = !actions.isBusy("mod:$n"))
                 }
@@ -99,7 +109,7 @@ private fun FeederWidget(st: Status, actions: Actions) {
         if (!st.running("fishfeeder") || f == null) {
             Text("Krmítko neběží", fontWeight = FontWeight.SemiBold)
             Text("Automatické krmení je vypnuté.", style = MaterialTheme.typography.bodySmall)
-            if (st.can(Perm.MODULES)) FilledTonalButton(onClick = { actions.run("mod:fishfeeder", "Krmítko spuštěno") { g.api.module("start", "fishfeeder") } }) { Text("Spustit") }
+            if (st.can("modules:fishfeeder")) FilledTonalButton(onClick = { actions.run("mod:fishfeeder", "Krmítko spuštěno") { g.api.module("start", "fishfeeder") } }) { Text("Spustit") }
             return@SectionCard
         }
         Text(if (f.feeding) "Krmím… ${f.progress.first}/${f.progress.second}" else "Připraveno", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -113,12 +123,14 @@ private fun FeederWidget(st: Status, actions: Actions) {
 fun FeedButton(feeding: Boolean, actions: Actions) {
     val g = LocalGraph.current
     val confirm = rememberConfirm()
+    Only(Perm.FEEDER) {
     if (feeding) Button(onClick = { actions.run("feedstop", "Krmení přerušeno") { g.api.stopFeeding() } }, Modifier.fillMaxWidth().heightIn(min = 52.dp),
         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error), enabled = !actions.isBusy("feedstop")) {
         Icon(Icons.Default.Stop, null); Spacer(Modifier.width(6.dp)); Text("Přerušit krmení")
     } else Button(onClick = { confirm.ask("Nakrmit teď?", "Spustí jedno krmení podle nastaveného cyklu.", danger = false) {
         actions.run("feed", "Krmení spuštěno") { g.api.feedNow() } } }, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = !actions.isBusy("feed")) {
         Icon(cz.rpicore.app.ui.components.RpIcons.Fish, null); Spacer(Modifier.width(6.dp)); Text("Nakrmit teď")
+    }
     }
     confirm.Dialog()
 }
@@ -132,7 +144,7 @@ private fun MediaWidget(actions: Actions) {
     SectionCard("Média", Icons.Default.MusicNote, actions = { TextButton(onClick = { nav("media") }) { Text("Otevřít") } }) {
         NowPlaying(m, compact = true)
         if (m?.controllable == false) Text(if (m.isBluetooth) "Přehrávání ovládej v telefonu." else "Přehrávání ovládej v aplikaci Spotify.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        else Transport(m?.playing == true, actions::tap, stop = m?.spotifyControl != true)
+        else Only("modules:media") { Transport(m?.playing == true, actions::tap, stop = m?.spotifyControl != true) }
     }
 }
 
@@ -146,7 +158,10 @@ private fun ClimateWidget(c: cz.rpicore.app.core.model.Climate) {
         if (c.stale || (c.error != null && c.hasData)) "data nejsou aktuální" else null).joinToString(" · ")
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("ui", android.content.Context.MODE_PRIVATE) }
-    var graphs by remember { mutableStateOf(prefs.getBoolean("clim_graphs", false)) }
+    // Poslední hodnoty vidí každý, historii jen kdo smí na stránku Monitor.
+    val history = may("read:utility")
+    var wantGraphs by remember { mutableStateOf(prefs.getBoolean("clim_graphs", false)) }
+    val graphs = wantGraphs && history
     var rangeH by remember { mutableIntStateOf(prefs.getInt("clim_range", 24)) }
     val g = LocalGraph.current
     val hist = rememberLoad("climhist", pollMs = 300_000, enabled = graphs && c.hasData) {
@@ -157,9 +172,9 @@ private fun ClimateWidget(c: cz.rpicore.app.core.model.Climate) {
         }
     }
     SectionCard("Klima", Icons.Default.Thermostat, subtitle = sub, actions = {
-        if (c.hasData) SingleChoiceSegmentedButtonRow {
+        if (c.hasData && history) SingleChoiceSegmentedButtonRow {
             listOf(false to "Hodnoty", true to "Grafy").forEachIndexed { i, (v, l) ->
-                SegmentedButton(graphs == v, { graphs = v; prefs.edit().putBoolean("clim_graphs", v).apply() },
+                SegmentedButton(graphs == v, { wantGraphs = v; prefs.edit().putBoolean("clim_graphs", v).apply() },
                     SegmentedButtonDefaults.itemShape(i, 2), icon = {}) { Text(l, style = MaterialTheme.typography.labelMedium) }
             }
         }

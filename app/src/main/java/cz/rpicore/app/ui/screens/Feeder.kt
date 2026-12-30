@@ -20,6 +20,13 @@ import cz.rpicore.app.core.model.Perm
 import cz.rpicore.app.core.model.PiTime
 import cz.rpicore.app.ui.*
 import cz.rpicore.app.ui.components.*
+import cz.rpicore.app.ui.guard.Button
+import cz.rpicore.app.ui.guard.Checkbox
+import cz.rpicore.app.ui.guard.InputChip
+import cz.rpicore.app.ui.guard.Only
+import cz.rpicore.app.ui.guard.OutlinedButton
+import cz.rpicore.app.ui.guard.SegmentedButton
+import cz.rpicore.app.ui.guard.TextButton
 import cz.rpicore.app.ui.theme.LocalSemantic
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -29,10 +36,10 @@ fun FeederScreen() {
     val g = LocalGraph.current
     val s by g.server.status.collectAsStateWithLifecycle()
     val actions = rememberActions()
-    if (s?.can(Perm.FEEDER) == false) { LockedCard(Perm.FEEDER); return }
+    if (s?.sees("fishfeeder") == false) { LockedCard(Perm.FEEDER); return }
     ModuleHeader("fishfeeder", s, actions)
     val running = s?.running("fishfeeder") == true
-    val canCfg = s?.can(Perm.CONFIG) == true
+    val canCfg = s?.can("read:fishfeeder") == true
 
     // Stav: při krmení každé 2 s (jako ffPoll), jinak stačí /api/status
     val live = rememberLoad(running, pollMs = 2_000, enabled = running) { FeederState.parse(g.api.feederState()) }
@@ -64,13 +71,10 @@ fun FeederScreen() {
         FeedButton(st.feeding, actions)
     }
 
-    val src = st?.let { mapOf("feed_times" to it.feedTimes, "schedule_enabled" to it.scheduleEnabled, "schedule_mode" to it.scheduleMode,
-        "cycle_days" to it.cycleDays, "cycles" to it.cycles, "pulse_on_ms" to it.pulseOnMs, "gap_ms" to it.gapMs, "pause_ms" to it.pauseMs) }
     val c = cfg.data
     if (st == null && c == null) { if (cfg.loading) Loading(); return }
     key(st != null, c != null) { ScheduleCard(st, c, running, actions); CycleCard(st, c, running, actions) }
     if (canCfg) key(c != null) { HardwareCard(st, c, running, actions) }
-    if (src == null && !canCfg) return
 
     val hist = rememberLoad(running, pollMs = 10_000, enabled = running) { g.api.feederHistory(20).objects().mapNotNull { FeedRecord.parse(it) } }
     SectionCard("Historie krmení", Icons.Default.History) {
@@ -92,6 +96,9 @@ fun FeederScreen() {
     }
 }
 
+/** Kdo smí měnit plán a cyklus krmení. */
+private val PLAN = listOf(Perm.FEEDER, "config:fishfeeder")
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ScheduleCard(st: FeederState?, cfg: kotlinx.serialization.json.JsonObject?, running: Boolean, actions: Actions) {
@@ -106,7 +113,7 @@ private fun ScheduleCard(st: FeederState?, cfg: kotlinx.serialization.json.JsonO
     var restart by remember { mutableStateOf(false) }
     var picker by remember { mutableStateOf<((String) -> Unit)?>(null) }
 
-    SectionCard("Plán krmení", Icons.Default.Schedule) {
+    SectionCard("Plán krmení", Icons.Default.Schedule, need = PLAN) {
         ToggleRow("Automatické krmení", enabled, { enabled = it }, "Podle času RPi (NTP).")
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
             SegmentedButton(mode == "daily", { mode = "daily" }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("Každý den stejně") }
@@ -182,7 +189,7 @@ private fun CycleCard(st: FeederState?, cfg: kotlinx.serialization.json.JsonObje
     var pulse by remember { mutableStateOf((st?.pulseOnMs ?: cfg?.get("pulse_on_ms").int ?: 1000).toString()) }
     var gap by remember { mutableStateOf((st?.gapMs ?: cfg?.get("gap_ms").int ?: 15000).toString()) }
     var pause by remember { mutableStateOf((st?.pauseMs ?: cfg?.get("pause_ms").int ?: 2000).toString()) }
-    SectionCard("Krmící cyklus", Icons.Default.Tune) {
+    SectionCard("Krmící cyklus", Icons.Default.Tune, need = PLAN) {
         Field("Počet cyklů", cycles, { cycles = it.filter(Char::isDigit) }, number = true, hint = "1–20")
         Field("Pulz relé (ms)", pulse, { pulse = it.filter(Char::isDigit) }, number = true, hint = "Jak dlouho je relé sepnuté.")
         Field("Mezera (ms)", gap, { gap = it.filter(Char::isDigit) }, number = true, hint = "Mezi 1. a 2. pulzem cyklu.")
@@ -205,7 +212,7 @@ private fun HardwareCard(st: FeederState?, cfg: kotlinx.serialization.json.JsonO
     var pin by remember { mutableStateOf((cfg?.get("relay_pin").int ?: st?.relayPin ?: 17).toString()) }
     var ah by remember { mutableStateOf(cfg?.get("relay_active_high").bool ?: st?.relayActiveHigh ?: true) }
     val confirm = rememberConfirm()
-    SectionCard("Hardware", Icons.Default.Bolt) {
+    SectionCard("Hardware", Icons.Default.Bolt, need = listOf(Perm.CONSOLE)) {
         Field("GPIO pin relé (BCM)", pin, { pin = it.filter(Char::isDigit) }, number = true, hint = "Výchozí 17 = fyzický pin 11.")
         ToggleRow("Aktivní HIGH", ah, { ah = it }, "Zapnuto: log. 1 (3,3 V) relé sepne.")
         Note("Ovladač GPIO: ${st?.gpioBackend ?: "—"}" + if (st?.gpioBackend == "sim") " – relé je jen simulované (chybí gpiozero/RPi.GPIO)" else "",
@@ -218,11 +225,13 @@ private fun HardwareCard(st: FeederState?, cfg: kotlinx.serialization.json.JsonO
                     actions.run("hw", "Hardware uložen") { g.api.setConfig("fishfeeder", mapOf("relay_pin" to p, "relay_active_high" to ah)) }
                 }
             }) { Text("Uložit") }
-            if (running) OutlinedButton(enabled = !actions.isBusy("relay"), onClick = {
-                confirm.ask("Otestovat relé?", "Sepne relé na 0,5 s – krmítko může vysypat trochu krmiva.") {
-                    actions.run("relay", "Relé otestováno") { g.api.testRelay(500) }
-                }
-            }) { Icon(Icons.Default.Bolt, null); cz.rpicore.app.ui.components.Gap(); Text("Test relé (0,5 s)") }
+            if (running) Only(Perm.FEEDER) {
+                OutlinedButton(enabled = !actions.isBusy("relay"), onClick = {
+                    confirm.ask("Otestovat relé?", "Sepne relé na 0,5 s – krmítko může vysypat trochu krmiva.") {
+                        actions.run("relay", "Relé otestováno") { g.api.testRelay(500) }
+                    }
+                }) { Icon(Icons.Default.Bolt, null); cz.rpicore.app.ui.components.Gap(); Text("Test relé (0,5 s)") }
+            }
         }
     }
     confirm.Dialog()

@@ -29,9 +29,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import cz.rpicore.app.core.i18n.I18n.raw
 import cz.rpicore.app.core.json.*
+import cz.rpicore.app.core.model.Perm
 import cz.rpicore.app.core.net.userMessage
 import cz.rpicore.app.ui.*
 import cz.rpicore.app.ui.components.*
+import cz.rpicore.app.ui.guard.Button
+import cz.rpicore.app.ui.guard.Only
+import cz.rpicore.app.ui.guard.OutlinedButton
 import cz.rpicore.app.ui.i18n.Icon
 import cz.rpicore.app.ui.i18n.Text
 import kotlinx.coroutines.CancellationException
@@ -218,9 +222,11 @@ fun SpeakerChoice(actions: Actions) {
     }
     Text("Hraje z něj hlas po stisku Mluvit. Výstup hudby se tím nemění. Nový Bluetooth reproduktor spáruješ v Médiích, modul Média k tomu musí běžet.",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    OutlinedButton(enabled = !actions.isBusy("speaker"), onClick = {
-        actions.run("speaker", refresh = false, onDone = { actions.toast("Zahráno: ${raw((it as? kotlinx.serialization.json.JsonElement).str)}") }) { g.api.testSpeaker() }
-    }) { Icon(Icons.Default.VolumeUp, null); Gap(); Text("Vyzkoušet") }
+    Only(Perm.TALK, "modules:camera") {
+        OutlinedButton(enabled = !actions.isBusy("speaker"), onClick = {
+            actions.run("speaker", refresh = false, onDone = { actions.toast("Zahráno: ${raw((it as? kotlinx.serialization.json.JsonElement).str)}") }) { g.api.testSpeaker() }
+        }) { Icon(Icons.Default.VolumeUp, null); Gap(); Text("Vyzkoušet") }
+    }
 }
 
 /** Odpověď `camera.speakers` → co nabídnout; prázdné id = vybrat automaticky. */

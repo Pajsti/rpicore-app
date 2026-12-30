@@ -34,7 +34,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.text.drawText
@@ -67,19 +66,29 @@ import cz.rpicore.app.core.media.ClipFile
 import cz.rpicore.app.core.media.GrowingBytes
 import cz.rpicore.app.core.model.CamFiles
 import cz.rpicore.app.core.model.CamItem
+import cz.rpicore.app.core.model.Perm
 import cz.rpicore.app.core.net.RpiError
 import cz.rpicore.app.core.net.userMessage
 import cz.rpicore.app.ui.*
 import cz.rpicore.app.ui.components.*
+import cz.rpicore.app.ui.guard.Button
+import cz.rpicore.app.ui.guard.FilterChip
+import cz.rpicore.app.ui.guard.IconButton
+import cz.rpicore.app.ui.guard.may
+import cz.rpicore.app.ui.guard.OutlinedButton
+import cz.rpicore.app.ui.guard.Slider
+import cz.rpicore.app.ui.guard.TextButton
 import cz.rpicore.app.ui.theme.LocalSemantic
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -112,7 +121,7 @@ object CameraFocus { var atMs by mutableStateOf<Long?>(null) }
  * záznam přímo v appce (bez ukládání do telefonu).
  */
 @Composable
-fun RecordingsCard(reloadKey: Int, actions: Actions) {
+fun RecordingsCard(reloadKey: Int, actions: Actions, motion: MotionSetup) {
     val g = LocalGraph.current
     val recs = rememberLoad("recordings", reloadKey) { g.api.files("recordings").obj }
     val snaps = rememberLoad("snapshots", reloadKey) { g.api.files("snapshots").obj }
@@ -169,7 +178,7 @@ fun RecordingsCard(reloadKey: Int, actions: Actions) {
         }
         val dayItems = days[day].orEmpty()
         var playhead by remember { mutableStateOf<Long?>(null) }
-        DayTimeline(day ?: cz.rpicore.app.core.model.PiTime.today(), dayItems, selected, playhead, zoomReq) { choose(it) }
+        DayTimeline(day ?: cz.rpicore.app.core.model.PiTime.today(), dayItems, selected, { playhead }, zoomReq) { choose(it) }
 
         // Až bude vybraný záznam stažený celý, připravit 2 na každou stranu (nejdřív tam, kam se prochází) → plynulé přepínání.
         // Na mobilních datech podle nastavení pod obrazem kamery.
@@ -186,39 +195,43 @@ fun RecordingsCard(reloadKey: Int, actions: Actions) {
         }
 
         selected?.let { sel -> Column(Modifier.bringIntoViewRequester(playerView)) {
-            if (sel.isVideo) RecordingPlayer(sel, low, onPosition = { playhead = it }, onEnded = {
+            val prev = dayItems.lastOrNull { it.startMs < sel.startMs && (it.isVideo || vids.isEmpty()) }
+            val next = dayItems.firstOrNull { it.startMs > sel.startMs && (it.isVideo || vids.isEmpty()) }
+            // [auto] = barva pro směr, kterým se přehrává dál samo
+            val step: @Composable (Boolean, Color) -> Unit = { back, auto ->
+                val to = if (back) prev else next
+                IconButton(onClick = { to?.let { choose(it) } }, enabled = to != null) {
+                    Icon(if (back) Icons.Default.SkipPrevious else Icons.Default.SkipNext, if (back) "Předchozí" else "Další",
+                        tint = if (sel.isVideo && order.back == back && to != null) auto else LocalContentColor.current)
+                }
+            }
+            if (sel.isVideo) RecordingPlayer(sel, low, motion, step, onPosition = { playhead = it }, onEnded = {
                 // automaticky sousední záznam téhož dne, tím směrem, kterým se prochází
                 (if (order.back) vids.lastOrNull { it.startMs < sel.startMs } else vids.firstOrNull { it.startMs > sel.startMs })?.let { selected = it }
-            })
-            else ServerImage(g.api.downloadPath(sel.path, true), Modifier.fillMaxWidth().aspectRatio(4 / 3f).clip(MaterialTheme.shapes.medium))
+            }) else SnapshotView(sel, step)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                val prev = dayItems.lastOrNull { it.startMs < sel.startMs && (it.isVideo || dayItems.none { v -> v.isVideo }) }
-                val next = dayItems.firstOrNull { it.startMs > sel.startMs && (it.isVideo || dayItems.none { v -> v.isVideo }) }
-                val auto = MaterialTheme.colorScheme.primary            // tímhle směrem se přehrává dál samo
-                IconButton(onClick = { prev?.let { choose(it) } }, enabled = prev != null) {
-                    Icon(Icons.Default.SkipPrevious, "Předchozí", tint = if (sel.isVideo && order.back && prev != null) auto else LocalContentColor.current)
-                }
+                val auto = MaterialTheme.colorScheme.primary
+                step(true, auto)
                 Column(Modifier.weight(1f)) {
                     Text("${sel.kind.label} · ${sel.atMs.local().format(HMS)}", style = MaterialTheme.typography.titleSmall)
                     Text(listOfNotNull(sel.takeIf { it.isVideo }?.let { "${it.durationMs / 1000} s" }, dec(sel.sizeStr).ifBlank { null }).joinToString(" · "),
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                IconButton(onClick = { confirm.ask("Smazat ${raw(sel.name)}?") {
+                if (may(Perm.FILES)) IconButton(onClick = { confirm.ask("Smazat ${raw(sel.name)}?") {
                     actions.run("del:${sel.path}", "Smazáno", refresh = false, onDone = { selected = null; recs.reload(); snaps.reload() }) {
                         g.api.deleteFile(sel.path)
                         if (sel.isVideo) CamFiles.snapshotFor(sel, dayItems.filter { !it.isVideo })?.let { g.api.deleteFile(it.path) }
                     } } }) { Icon(Icons.Default.Delete, "Smazat") }
-                IconButton(onClick = { next?.let { choose(it) } }, enabled = next != null) {
-                    Icon(Icons.Default.SkipNext, "Další", tint = if (sel.isVideo && !order.back && next != null) auto else LocalContentColor.current)
-                }
+                step(false, auto)
             }
             ExportRow(sel, low, actions)
         } }
 
         // Seznam jen pro vybraný den: posledních 5, další po klepnutí na „Zobrazit více“.
-        val videos = dayItems.filter { it.isVideo }.reversed()
-        val lone = dayItems.filter { s -> !s.isVideo && videos.none { v -> CamFiles.snapshotFor(v, listOf(s)) != null } }.reversed()
-        val rows = (videos + lone).sortedByDescending { it.atMs }
+        val rows = remember(dayItems) {
+            val lone = dayItems.filter { s -> !s.isVideo && vids.none { v -> CamFiles.snapshotFor(v, listOf(s)) != null } }
+            (vids + lone).sortedByDescending { it.atMs }
+        }
         var shown by remember(day) { mutableIntStateOf(5) }
         // vybraný záznam (z osy / oznámení) musí být v seznamu vidět
         val selIdx = rows.indexOf(selected)
@@ -296,7 +309,7 @@ private const val MIN_VIEW_MS = 2 * 60_000L
  * Přibližuje se roztažením dvěma prsty (až na pár minut) nebo tlačítky, posouvá se tažením do stran.
  */
 @Composable
-private fun DayTimeline(day: LocalDate, items: List<CamItem>, selected: CamItem?, playhead: Long?, zoomReq: Int, onPick: (CamItem) -> Unit) {
+private fun DayTimeline(day: LocalDate, items: List<CamItem>, selected: CamItem?, playhead: () -> Long?, zoomReq: Int, onPick: (CamItem) -> Unit) {
     val zone = cz.rpicore.app.core.model.PiTime.zone
     val dayStart = remember(day, zone) { day.atStartOfDay(zone).toInstant().toEpochMilli() }
     val dayMs = remember(day, zone) { dayLength(day, zone) }
@@ -320,7 +333,7 @@ private fun DayTimeline(day: LocalDate, items: List<CamItem>, selected: CamItem?
         val l = (viewLen / factor).toLong().coerceIn(MIN_VIEW_MS, dayMs)
         setView(t - l / 2, l)
     }
-    fun center() = selected?.let { (it.startMs + it.endMs) / 2 } ?: playhead ?: (viewStart + viewLen / 2)
+    fun center() = selected?.let { (it.startMs + it.endMs) / 2 } ?: playhead() ?: (viewStart + viewLen / 2)
 
     // Skok z oznámení → hodina kolem záznamu.
     LaunchedEffect(zoomReq) { if (zoomReq > 0) selected?.let { setView(it.startMs - 30 * 60_000L, 60 * 60_000L) } }
@@ -330,10 +343,11 @@ private fun DayTimeline(day: LocalDate, items: List<CamItem>, selected: CamItem?
         if (viewLen < dayMs && (s0.startMs < viewStart || s0.startMs > viewStart + viewLen)) setView(s0.startMs - viewLen / 3, viewLen)
     }
     // Přehrávání právě přejelo pravý okraj → posunout dál (ručně odsunutý výřez nechat být).
-    LaunchedEffect(playhead) {
-        val p = playhead ?: return@LaunchedEffect
-        val end = viewStart + viewLen
-        if (viewLen < dayMs && p > end && p - end < maxOf(viewLen / 20, 3_000L)) setView(p - viewLen / 5, viewLen)
+    LaunchedEffect(dayStart) {
+        snapshotFlow(playhead).collect { p ->
+            val end = viewStart + viewLen
+            if (p != null && viewLen < dayMs && p > end && p - end < maxOf(viewLen / 20, 3_000L)) setView(p - viewLen / 5, viewLen)
+        }
     }
 
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -406,7 +420,7 @@ private fun DayTimeline(day: LocalDate, items: List<CamItem>, selected: CamItem?
         }
         val now = System.currentTimeMillis()
         if (now in viewStart..vEnd) drawLine(nowLine, Offset(x(now), barTop - 4.dp.toPx()), Offset(x(now), barTop + barH + 4.dp.toPx()), 2.dp.toPx())
-        playhead?.let { p -> if (p in viewStart..vEnd) drawLine(Color.White, Offset(x(p), barTop - 4.dp.toPx()), Offset(x(p), barTop + barH + 4.dp.toPx()), 2.dp.toPx()) }
+        playhead()?.let { p -> if (p in viewStart..vEnd) drawLine(Color.White, Offset(x(p), barTop - 4.dp.toPx()), Offset(x(p), barTop + barH + 4.dp.toPx()), 2.dp.toPx()) }
     }
 }
 
@@ -428,14 +442,86 @@ private fun fmtSpan(ms: Long): String = when {
     else -> "${ms / 60_000} min"
 }
 
+/** Přehrávání jednoho záznamu: čas a zvuk dává ExoPlayer, obraz [ClipFile]. */
+@Stable
+private class Playback(private val item: CamItem, val clip: ClipFile, private val player: ExoPlayer) {
+    private var want by mutableStateOf(true)                        // má to hrát…
+    private var enough by mutableStateOf(false)                     // …a je z čeho
+    var atEnd by mutableStateOf(false)
+    var pos by mutableLongStateOf(0L); private set
+    var dur by mutableLongStateOf(item.durationMs); private set
+    var img by mutableStateOf<ImageBitmap?>(null); private set
+    /** Číslo snímku, který je vidět. */
+    var frame by mutableIntStateOf(0); private set
+    val playing get() = want && !atEnd
+    val waiting get() = img == null || playing && !enough
+
+    fun toggle() { if (atEnd) { player.seekTo(0); want = true } else want = !want }
+    fun seek(ms: Long) = player.seekTo(ms)
+
+    /** Vykresluje podle hodin ExoPlayeru. */
+    suspend fun run(onPosition: (Long) -> Unit): Nothing {
+        var shown = -1
+        while (true) {
+            pos = player.currentPosition
+            dur = if (clip.complete && player.duration > 0) player.duration else maxOf(clip.durationMs, item.durationMs)
+            enough = clip.complete || ClipFile.enough(pos, clip.loadedMs, dur, clip.loadingMs, enough)
+            player.playWhenReady = want && enough
+            onPosition(item.startMs + pos)
+            val idx = clip.indexAt(pos)
+            if (idx != shown) {
+                shown = idx
+                withContext(Dispatchers.IO) { clip.jpeg(idx)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }?.asImageBitmap() }?.let { img = it; frame = idx }
+            }
+            delay(20)
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun rememberPlayback(item: CamItem, clip: ClipFile, sound: ClipFile.Sound, onPosition: (Long?) -> Unit, onEnded: () -> Unit): Playback {
+    val ctx = LocalContext.current
+    val ended by rememberUpdatedState(onEnded)
+    val player = remember {
+        ExoPlayer.Builder(ctx).setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(15_000, 50_000, 300, 500).build()).build().apply {
+            // Celé MKV ExoPlayer přetáčet neumí (vždy skočí na začátek), samotné MP3 nebo ticho ano.
+            setMediaSource(when (sound) {
+                ClipFile.Sound.OTHER -> ProgressiveMediaSource.Factory(FileDataSource.Factory()).createMediaSource(MediaItem.fromUri(android.net.Uri.fromFile(clip.file)))
+                ClipFile.Sound.MP3 -> ProgressiveMediaSource.Factory({ ClipSound(clip.sound) }, DefaultExtractorsFactory().setConstantBitrateSeekingAlwaysEnabled(true))
+                    .createMediaSource(MediaItem.fromUri("rpicore://${item.name}"))
+                ClipFile.Sound.NONE -> SilenceMediaSource.Factory().setDurationUs(clip.durationMs.let { if (it > 0) it else item.durationMs }.coerceAtLeast(1) * 1000).createMediaSource()
+            })
+            prepare()
+        }
+    }
+    val play = remember { Playback(item, clip, player) }
+    DisposableEffect(player) {
+        val l = object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) { play.atEnd = state == Player.STATE_ENDED; if (play.atEnd && clip.error == null) ended() }
+        }
+        player.addListener(l)
+        onDispose { player.removeListener(l); player.release(); onPosition(null) }
+    }
+    LaunchedEffect(player) { play.run(onPosition) }
+    return play
+}
+
+/** Místo pro záznam na stránce. */
+@Composable
+private fun frame() = Modifier.fillMaxWidth().aspectRatio(4 / 3f).clip(MaterialTheme.shapes.medium)
+
+/** Směr, kterým se přehrává dál samo, na černém pozadí. */
+private val AutoOnBlack = Color(0xFF9CCBFF)
+
 /**
  * Přehrání záznamu rovnou v appce: kamera ukládá MJPEG v MKV, který Android neumí dekódovat → snímky
  * najde [ClipFile] a dekóduje BitmapFactory, zvuk (MP3 stopa) a hodiny dává ExoPlayer.
  * Záznam leží jen v dočasných souborech aplikace a brzy se sám smaže ([ClipCleanup]).
+ * [step] = tlačítko na starší (true) nebo novější záznam, barva označuje směr, kterým se přehrává dál samo.
  */
-@OptIn(UnstableApi::class)
 @Composable
-private fun RecordingPlayer(item: CamItem, low: Boolean, onPosition: (Long?) -> Unit, onEnded: () -> Unit) {
+private fun RecordingPlayer(item: CamItem, low: Boolean, motion: MotionSetup, step: @Composable (Boolean, Color) -> Unit, onPosition: (Long?) -> Unit, onEnded: () -> Unit) {
     val g = LocalGraph.current
     val ctx = LocalContext.current
     var allowBig by remember(item.path) { mutableStateOf(item.size in 1..MAX_INLINE) }
@@ -457,163 +543,120 @@ private fun RecordingPlayer(item: CamItem, low: Boolean, onPosition: (Long?) -> 
         }
     }
     DisposableEffect(clip) { onDispose { clip?.close(); file?.let { g.clipQueue.close(it) }; g.leaveClip(item) } }
-    val box = Modifier.fillMaxWidth().aspectRatio(4 / 3f).clip(MaterialTheme.shapes.medium).background(Color.Black)
-    if (clip == null || sound == null) {
-        Box(box, contentAlignment = Alignment.Center) {
-            if (clip != null && failed == null) CircularProgressIndicator()
+    val play = if (clip != null && sound != null) key(clip) { rememberPlayback(item, clip, sound!!, onPosition, onEnded) } else null
+
+    // Volitelná vrstva „kde se hýbe obraz“ (oblasti a citlivost podle současného nastavení detekce).
+    val prefs = remember { ctx.getSharedPreferences("ui", android.content.Context.MODE_PRIVATE) }
+    var showMotion by remember { mutableStateOf(prefs.getBoolean("clip_motion", false)) }
+    fun switchMotion() { showMotion = !showMotion; prefs.edit().putBoolean("clip_motion", showMotion).apply() }
+    val moves = remember(clip) { clip?.let { Motions(it) } }
+    LaunchedEffect(play, showMotion, motion) {
+        if (play == null || moves == null) return@LaunchedEffect
+        moves.clear()
+        if (!showMotion) return@LaunchedEffect
+        withTimeoutOrNull(1_500) { snapshotFlow { play.pos > 0 || !play.playing }.first { it } }     // nejdřív ať se rozjede obraz
+        moves.search(motion) { play.frame }
+    }
+    val layer = moves.takeIf { showMotion }
+
+    var full by remember { mutableStateOf(false) }
+    val view: @Composable (Zoom, Modifier, Boolean, () -> Unit) -> Unit = { zoom, m, big, onTap ->
+        ZoomBox(zoom, m, if (big) "Ovládání" else "Přehrát nebo pozastavit", onTap, over = {
+            if (play != null) {
+                if (play.waiting) CircularProgressIndicator()
+                val sec by remember(play) { derivedStateOf { (item.startMs + play.pos) / 1000 } }
+                Text((sec * 1000).local().format(HMS), Modifier.align(Alignment.TopStart).padding(8.dp)
+                    .background(OnPicture, MaterialTheme.shapes.small).padding(horizontal = 6.dp, vertical = 2.dp),
+                    color = Color.White, style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)
+                if (!play.playing && !big) Icon(Icons.Default.PlayArrow, null, Modifier.size(64.dp), tint = Color.White.copy(alpha = .85f))
+            } else if (clip != null && failed == null) CircularProgressIndicator()
             else Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 CamMessage(failed?.let { "Záznam nejde načíst: $it" } ?: "Velký záznam (${dec(item.sizeStr)})", onBlack = true)
                 if (clip == null) Button(onClick = { allowBig = true }) { Text("Načíst a přehrát") } else Button(onClick = { attempt++ }) { Text("Zkusit znovu") }
             }
-        }
-        return
-    }
-    val player = remember(clip) {
-        ExoPlayer.Builder(ctx).setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(15_000, 50_000, 300, 500).build()).build().apply {
-            // Celé MKV ExoPlayer přetáčet neumí (vždy skočí na začátek), samotné MP3 nebo ticho ano.
-            setMediaSource(when (sound!!) {
-                ClipFile.Sound.OTHER -> ProgressiveMediaSource.Factory(FileDataSource.Factory()).createMediaSource(MediaItem.fromUri(android.net.Uri.fromFile(clip.file)))
-                ClipFile.Sound.MP3 -> ProgressiveMediaSource.Factory({ ClipSound(clip.sound) }, DefaultExtractorsFactory().setConstantBitrateSeekingAlwaysEnabled(true))
-                    .createMediaSource(MediaItem.fromUri("rpicore://${item.name}"))
-                ClipFile.Sound.NONE -> SilenceMediaSource.Factory().setDurationUs(clip.durationMs.let { if (it > 0) it else item.durationMs }.coerceAtLeast(1) * 1000).createMediaSource()
-            })
-            prepare()
-        }
-    }
-    var want by remember(player) { mutableStateOf(true) }           // má to hrát…
-    var enough by remember(player) { mutableStateOf(false) }        // …a je z čeho
-    var atEnd by remember(player) { mutableStateOf(false) }
-    val playing = want && !atEnd
-    var pos by remember(player) { mutableLongStateOf(0L) }
-    var dur by remember(player) { mutableLongStateOf(item.durationMs) }
-    var img by remember(player) { mutableStateOf<ImageBitmap?>(null) }
-    var frame by remember(player) { mutableIntStateOf(0) }
-    val ended by rememberUpdatedState(onEnded)
-    DisposableEffect(player) {
-        val l = object : Player.Listener {
-            override fun onPlaybackStateChanged(state: Int) { atEnd = state == Player.STATE_ENDED; if (atEnd && clip.error == null) ended() }
-        }
-        player.addListener(l)
-        onDispose { player.removeListener(l); player.release(); onPosition(null) }
-    }
-    // Vykreslování podle hodin ExoPlayeru.
-    LaunchedEffect(player) {
-        var shown = -1
-        while (isActive) {
-            pos = player.currentPosition
-            dur = if (clip.complete && player.duration > 0) player.duration else maxOf(clip.durationMs, item.durationMs)
-            enough = clip.complete || ClipFile.enough(pos, clip.loadedMs, dur, clip.loadingMs, enough)
-            player.playWhenReady = want && enough
-            onPosition(item.startMs + pos)
-            val idx = clip.indexAt(pos)
-            if (idx != shown) {
-                shown = idx
-                withContext(Dispatchers.IO) { clip.jpeg(idx)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }?.asImageBitmap() }?.let { img = it; frame = idx }
-            }
-            delay(20)
-        }
-    }
-    // Volitelná vrstva „kde se hýbe obraz“ (oblasti a citlivost podle současného nastavení detekce).
-    val prefs = remember { ctx.getSharedPreferences("ui", android.content.Context.MODE_PRIVATE) }
-    var showMotion by remember { mutableStateOf(prefs.getBoolean("clip_motion", false)) }
-    val cam = rememberLoad("clipmotion", item.path, enabled = showMotion) { g.api.call("camera", "get_status_info")["config"]["motion"].obj }
-    val moves = remember(player) { mutableStateMapOf<Int, MotionAt>() }     // číslo snímku → kde se hýbe
-    var searched by remember(player) { mutableFloatStateOf(0f) }
-    LaunchedEffect(player, showMotion, cam.data, cam.error) {
-        moves.clear(); searched = 0f
-        if (!showMotion || (cam.data == null && cam.error == null)) return@LaunchedEffect
-        while (!clip.complete) delay(200)
-        withContext(Dispatchers.Default) {
-            findMotion(clip, Zone.parse(cam.data?.get("zones")), cam.data?.get("sensitivity").double ?: 25.0) { i, m ->
-                ensureActive()
-                if (m != null) moves[i] = m
-                searched = i.toFloat() / clip.size
-            }
-        }
-        searched = 1f
-    }
-    // Zvýraznění po posledním pohybu chvíli zůstane, ať neproblikává.
-    val motion by remember(player) { derivedStateOf {
-        val since = clip.time(frame) - MOTION_HOLD_MS
-        (frame downTo 0).asSequence().takeWhile { clip.time(it) >= since }.firstNotNullOfOrNull { moves[it] }
-    } }
-    // Zoom obrazu: roztažení prsty (až 8×), posun tažením, dvojklep = přiblížit / zpět.
-    var zScale by remember(player) { mutableFloatStateOf(1f) }
-    var zOff by remember(player) { mutableStateOf(Offset.Zero) }
-    fun clampOff(o: Offset, sc: Float, w: Float, h: Float) = Offset(o.x.coerceIn(-w * (sc - 1) / 2, w * (sc - 1) / 2), o.y.coerceIn(-h * (sc - 1) / 2, h * (sc - 1) / 2))
-    fun toggle() { if (atEnd) { player.seekTo(0); want = true } else want = !want }
-    Box(box
-        .pointerInput(player) {
-            awaitEachGesture {
-                awaitFirstDown(requireUnconsumed = false)
-                do {
-                    val ev = awaitPointerEvent()
-                    val multi = ev.changes.count { it.pressed } >= 2
-                    if (multi || zScale > 1f) {
-                        val sc = (zScale * ev.calculateZoom()).coerceIn(1f, 8f)
-                        zOff = clampOff(zOff + ev.calculatePan(), sc, size.width.toFloat(), size.height.toFloat())
-                        zScale = sc
-                        if (multi || ev.calculatePan() != Offset.Zero) ev.changes.forEach { if (it.positionChanged()) it.consume() }
-                    }
-                } while (ev.changes.any { it.pressed })
-            }
-        }
-        .pointerInput(player) {
-            detectTapGestures(onTap = { toggle() }, onDoubleTap = { o ->
-                if (zScale > 1f) { zScale = 1f; zOff = Offset.Zero }
-                else { zScale = 3f; zOff = clampOff(Offset(size.width / 2f - o.x, size.height / 2f - o.y) * 3f, 3f, size.width.toFloat(), size.height.toFloat()) }
-            })
-        },
-        contentAlignment = Alignment.Center) {
-        img?.let {
-            Box(Modifier.fillMaxSize().graphicsLayer { scaleX = zScale; scaleY = zScale; translationX = zOff.x; translationY = zOff.y }) {
+        }) {
+            play?.img?.let {
+                val aspect = it.width.toFloat() / it.height
+                zoom.aspect = aspect
                 Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-                motion?.let { m -> Canvas(Modifier.fillMaxSize()) { drawMotion(m, it.width.toFloat() / it.height) } }
+                layer?.at(play.frame)?.let { m -> Canvas(Modifier.fillMaxSize()) { drawMotion(m, aspect) } }
             }
         }
-        if (img == null || playing && !enough) CircularProgressIndicator()
-        if (zScale > 1.01f) Text("${"%.1f".format(zScale)}×", Modifier.align(Alignment.TopEnd).padding(8.dp)
-            .background(Color.Black.copy(alpha = .55f), MaterialTheme.shapes.small).padding(horizontal = 6.dp, vertical = 2.dp),
-            color = Color.White, style = MaterialTheme.typography.labelMedium)
-        Text((item.startMs + pos).local().format(HMS), Modifier.align(Alignment.TopStart).padding(8.dp)
-            .background(Color.Black.copy(alpha = .55f), MaterialTheme.shapes.small).padding(horizontal = 6.dp, vertical = 2.dp),
-            color = Color.White, style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)
-        if (!playing) Icon(Icons.Default.PlayArrow, "Přehrát", Modifier.size(64.dp), tint = Color.White.copy(alpha = .85f))
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = { toggle() }) {
-            Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (playing) "Pauza" else "Přehrát")
+    view(remember(item.path) { Zoom() }, frame(), false) { play?.toggle() }
+    ClipControls(item, play, layer) { IconButton(onClick = { full = true }) { Icon(Icons.Default.Fullscreen, "Celá obrazovka") } }
+    if (full) FullScreen({ full = false }, hold = if (play != null) !play.playing else clip == null || failed != null, controls = {
+        ClipControls(item, play, layer, Modifier.align(Alignment.BottomCenter).padding(8.dp).background(OnPicture, MaterialTheme.shapes.medium),
+            before = { step(true, AutoOnBlack) }) {
+            step(false, AutoOnBlack)
+            IconButton(onClick = ::switchMotion) { Icon(Icons.Default.CenterFocusStrong, "Ukázat pohyb", tint = if (showMotion) MotionColor else LocalContentColor.current) }
         }
-        Box(Modifier.weight(1f), contentAlignment = Alignment.BottomCenter) {
-            Slider(pos.toFloat().coerceIn(0f, dur.coerceAtLeast(1).toFloat()), { player.seekTo(it.toLong()) },
-                Modifier.fillMaxWidth(), valueRange = 0f..dur.coerceAtLeast(1).toFloat())
-            // kdy se v záznamu něco hýbe
-            if (showMotion) Canvas(Modifier.fillMaxWidth().height(5.dp)) {
-                val w = 3.dp.toPx()
-                moves.keys.forEach { i ->
-                    val x = clip.time(i).toFloat() / dur.coerceAtLeast(1) * size.width
-                    drawRect(MotionColor, Offset((x - w / 2).coerceIn(0f, size.width - w), 0f), Size(w, size.height))
-                }
-            }
-        }
-        Text("${mmss(pos / 1000.0)} / ${mmss(dur / 1000.0)}", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
-    }
-    failed?.let {
+    }) { onTap -> view(remember { Zoom() }, Modifier.fillMaxSize(), true, onTap) }
+
+    if (play != null) failed?.let {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Záznam se nenačetl celý: $it", Modifier.weight(1f), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             TextButton(onClick = { attempt++ }) { Text("Zkusit znovu") }
         }
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        FilterChip(showMotion, { showMotion = !showMotion; prefs.edit().putBoolean("clip_motion", showMotion).apply() }, { Text("Ukázat pohyb") },
-            leadingIcon = { Icon(Icons.Default.CenterFocusStrong, null, Modifier.size(18.dp)) })
-        if (showMotion) Text(when {
-            motion != null -> "Pohyb v obraze"
-            searched < 1f -> "Hledám pohyb… ${(searched * 100).toInt()} %"
-            moves.isEmpty() -> "Podle současného nastavení detekce tu žádný pohyb není"
-            else -> "Teď se nic nehýbe"
-        }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FilterChip(showMotion, ::switchMotion, { Text("Ukázat pohyb") }, leadingIcon = { Icon(Icons.Default.CenterFocusStrong, null, Modifier.size(18.dp)) })
+        if (play != null && layer != null) MotionNote(play, layer)
     }
+}
+
+@Composable
+private fun MotionNote(play: Playback, moves: Motions) = Text(when {
+    moves.at(play.frame) != null -> "Pohyb v obraze"
+    moves.searched < 1f -> "Hledám pohyb… ${(moves.searched * 100).toInt()} %"
+    moves.none -> "Podle současného nastavení detekce tu žádný pohyb není"
+    else -> "Teď se nic nehýbe"
+}, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+/** Přehrát/pozastavit, posuvník s místy, kde se něco hýbe, a čas. */
+@Composable
+private fun ClipControls(item: CamItem, play: Playback?, moves: Motions?, modifier: Modifier = Modifier, before: @Composable RowScope.() -> Unit = {}, after: @Composable RowScope.() -> Unit) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        before()
+        val playing = play?.playing == true
+        IconButton(onClick = { play?.toggle() }, enabled = play != null) {
+            Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (playing) "Pauza" else "Přehrát")
+        }
+        val pos = play?.pos ?: 0L
+        val dur = (play?.dur ?: item.durationMs).coerceAtLeast(1)
+        Box(Modifier.weight(1f), contentAlignment = Alignment.BottomCenter) {
+            Slider(pos.toFloat().coerceIn(0f, dur.toFloat()), { play?.seek(it.toLong()) }, Modifier.fillMaxWidth(), enabled = play != null, valueRange = 0f..dur.toFloat())
+            // kdy se v záznamu něco hýbe
+            if (play != null && moves != null) Canvas(Modifier.fillMaxWidth().height(5.dp)) {
+                val w = 3.dp.toPx()
+                moves.frames.forEach { i ->
+                    val x = play.clip.time(i).toFloat() / dur * size.width
+                    drawRect(MotionColor, Offset((x - w / 2).coerceIn(0f, size.width - w), 0f), Size(w, size.height))
+                }
+            }
+        }
+        Text("${mmss(pos / 1000.0)} / ${mmss(dur / 1000.0)}", Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
+        after()
+    }
+}
+
+/** Snímek z kamery; klepnutím se ukáže přes celý displej. */
+@Composable
+private fun SnapshotView(item: CamItem, step: @Composable (Boolean, Color) -> Unit) {
+    val p = rememberServerPicture(LocalGraph.current.api.downloadPath(item.path, true))
+    var full by remember { mutableStateOf(false) }
+    val view: @Composable (Zoom, Modifier, String, () -> Unit) -> Unit = { zoom, m, label, onTap ->
+        ZoomBox(zoom, m, label, onTap) {
+            val i = p.img
+            zoom.aspect = i?.run { width.toFloat() / height }
+            if (i != null) Image(i, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            else if (p.failed) CamMessage("Obraz není k dispozici", onBlack = true) else CircularProgressIndicator()
+        }
+    }
+    view(remember(item.path) { Zoom() }, frame(), "Celá obrazovka") { full = true }
+    if (full) FullScreen({ full = false }, controls = {
+        Row(Modifier.align(Alignment.BottomCenter).padding(8.dp).background(OnPicture, MaterialTheme.shapes.medium)) { step(true, AutoOnBlack); step(false, AutoOnBlack) }
+    }) { onTap -> view(remember { Zoom() }, Modifier.fillMaxSize(), "Ovládání", onTap) }
 }
 
 /** Zvuk záznamu pro ExoPlayer; na to, co se ještě nestáhlo, čeká. */
@@ -640,6 +683,5 @@ private class ClipSound(private val sound: GrowingBytes) : BaseDataSource(false)
 }
 
 private const val MAX_INLINE = 60L * 1024 * 1024
-private const val MOTION_HOLD_MS = 700L
 /** Přednačítají se jen menší klipy (velikost v původní kvalitě). */
 private const val MAX_PRELOAD = 30L * 1024 * 1024

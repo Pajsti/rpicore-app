@@ -96,7 +96,7 @@ class MediaHub(private val ctx: Context, val g: AppGraph) {
                     MediaUi(media, shown, sink, btAvailable, false, m.album, m.repeatMode.let { it != null && it != "off" }, m.shuffle == true)
                 else MediaUi(media, shown, sink, btAvailable, sink == VolumeSink.PLAYER && (m?.volume ?: 0) < 0,
                     m?.album ?: extra.first, m?.repeat ?: extra.second, m?.random ?: extra.third)
-                manageSession(media, st.mediaSessionEnabled && s?.can(Perm.MODULES) == true &&
+                manageSession(media, st.mediaSessionEnabled && s?.can("modules:media") == true &&
                     (st.mediaSessionSpotify || m?.isSpotify != true), st.mediaGraceMin)
             }
         }

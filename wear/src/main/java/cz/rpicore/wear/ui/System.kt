@@ -56,8 +56,8 @@ fun SystemScreen(go: (String) -> Unit) {
     val s by g.server.status.collectAsStateWithLifecycle()
     val actions = rememberActions()
     var ask by remember { mutableStateOf<Power?>(null) }
-    val console = s?.can(Perm.CONSOLE) == true
-    val fan = rememberLoad("fan", console) { if (console) g.api.system("fan") else null }
+    val system = s?.can(Perm.SYSTEM) == true
+    val fan = rememberLoad("fan", system) { if (system) g.api.system("fan") else null }
     ListScreen {
         item { Header(s?.host?.hostname?.let { raw(it) } ?: "Systém") }
         val st = s ?: run { item { Spinner() }; return@ListScreen }
@@ -68,7 +68,7 @@ fun SystemScreen(go: (String) -> Unit) {
         item { InfoRow("Běží", uptime(st.host.uptimeS)) }
         if (st.host.ip.isNotBlank()) item { InfoRow("IP", st.host.ip) }
         if (st.advice.stressed) item { Note("Pi je přetížené: " + st.advice.reasons.joinToString(", ")) }
-        if (console) item {
+        if (system) item {
             val on = fan.data?.get("on").bool == true
             SwitchButton(checked = on, enabled = fan.data != null && !actions.isBusy("fan"), modifier = Modifier.fillMaxWidth(),
                 onCheckedChange = { v -> actions.run("fan", "Ventilátor " + if (v) "zapnut" else "vypnut", onDone = { fan.reload() }) { g.api.system(if (v) "fan_on" else "fan_off") } },
@@ -76,10 +76,10 @@ fun SystemScreen(go: (String) -> Unit) {
                 label = { Text("Ventilátor") },
                 secondaryLabel = { Text(when { fan.data != null -> if (on) "zapnutý" else "vypnutý · nad 50 °C sám"; fan.error != null -> "rpifan nedostupný"; else -> "…" }) })
         }
-        if (console) item { NavButton("Síť", Icons.Default.Lan, "Tailscale · Wake-on-LAN") { go("network") } }
-        if (console) item { NavButton("USB / DAC", Icons.Default.Usb, "Stav a oprava zvukovky") { go("usb") } }
-        if (st.can(Perm.CONSOLE)) item { NavButton("Logy", Icons.AutoMirrored.Filled.Article) { go("logs") } }
-        if (console) {
+        if (system || st.sees("network")) item { NavButton("Síť", Icons.Default.Lan, "Tailscale · Wake-on-LAN") { go("network") } }
+        if (system) item { NavButton("USB / DAC", Icons.Default.Usb, "Stav a oprava zvukovky") { go("usb") } }
+        if (st.can(Perm.LOGS)) item { NavButton("Logy", Icons.AutoMirrored.Filled.Article) { go("logs") } }
+        if (system) {
             item { Header("Napájení") }
             item { ActionButton("Restart služby", Icons.Default.RestartAlt, enabled = !actions.isBusy("power")) { ask = POWER[0] } }
             item { ActionButton("Zastavit službu", Icons.Default.Stop, enabled = !actions.isBusy("power")) { ask = POWER[1] } }
@@ -103,12 +103,12 @@ fun ModulesScreen() {
     ListScreen {
         item { Header("Moduly") }
         val st = s ?: run { item { Spinner() }; return@ListScreen }
-        val can = st.can(Perm.MODULES)
-        if (can) item { Note("Klepnutí = start/stop, podržení = restart") }
-        st.modules.values.sortedWith(compareBy(Modules.byTitle) { it.name }).forEach { m ->
+        val seen = st.modules.values.filter { st.sees(it.name) }.sortedWith(compareBy(Modules.byTitle) { it.name })
+        if (seen.any { st.can("modules:${it.name}") }) item { Note("Klepnutí = start/stop, podržení = restart") }
+        seen.forEach { m ->
             val running = m.status == ModStatus.RUNNING
             // webui obsluhuje i tyhle hodinky – vypnout by se dalo jen jednou.
-            val locked = !can || m.name == "webui" || actions.isBusy("m:${m.name}")
+            val locked = !st.can("modules:${m.name}") || m.name == "webui" || actions.isBusy("m:${m.name}")
             item {
                 Button(onClick = {
                     actions.run("m:${m.name}", "${Modules.title(m.name)}: " + if (running) "zastaveno" else "spuštěno", onDone = { g.server.refreshSoon() }) {

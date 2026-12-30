@@ -35,18 +35,16 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import cz.rpicore.app.ui.i18n.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import cz.rpicore.app.ui.i18n.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,23 +63,33 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cz.rpicore.app.core.model.ModStatus
+import cz.rpicore.app.core.model.Perm
+import cz.rpicore.app.ui.guard.FilledTonalButton
+import cz.rpicore.app.ui.guard.LocalMay
+import cz.rpicore.app.ui.guard.OutlinedButton
+import cz.rpicore.app.ui.guard.Switch
+import cz.rpicore.app.ui.guard.fieldColors
+import cz.rpicore.app.ui.guard.may
 import cz.rpicore.app.ui.theme.LocalSemantic
 
+/** [need] = kdo nemá ani jedno z těch oprávnění, může se jen dívat: karta dostane štítek a její prvky zešednou. */
 @Composable
 fun SectionCard(
     title: String? = null,
     icon: ImageVector? = null,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
+    need: List<String> = emptyList(),
     actions: @Composable RowScope.() -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val may = if (need.isEmpty()) LocalMay.current else may(*need.toTypedArray())
     Card(
         modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         shape = MaterialTheme.shapes.large,
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        CompositionLocalProvider(LocalMay provides may) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (title != null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (icon != null) { Icon(icon, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary); Spacer(Modifier.width(8.dp)) }
@@ -89,12 +97,28 @@ fun SectionCard(
                         Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    if (!may && need.isNotEmpty()) ReadOnlyBadge(need.first())
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically, content = actions)
                 }
-            }
+            } else if (!may && need.isNotEmpty()) Box(Modifier.align(Alignment.End)) { ReadOnlyBadge(need.first()) }
             content()
+        } }
+    }
+}
+
+/** Štítek karty, ve které zařízení nesmí nic měnit; po klepnutí řekne, jaké oprávnění chybí. */
+@Composable
+fun ReadOnlyBadge(need: String) {
+    var why by remember { mutableStateOf(false) }
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    Surface({ why = true }, color = color.copy(alpha = 0.12f), contentColor = color, shape = RoundedCornerShape(50)) {
+        Row(Modifier.padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Lock, null, Modifier.size(12.dp)); Spacer(Modifier.width(4.dp))
+            Text("Jen čtení", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
         }
     }
+    if (why) AlertDialog({ why = false }, title = { Text("Jen čtení") }, text = { Text("Potřebuješ oprávnění: ${Perm.label(need)}") },
+        confirmButton = { TextButton({ why = false }) { Text("Zavřít") } })
 }
 
 /** Barva podle prahů jako `lvlColor(v, warn, crit)` ve WebUI. */
@@ -194,7 +218,7 @@ fun ListRow(
 ) {
     Row(
         Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.clickable(LocalMay.current, onClick = onClick) else Modifier)
             .padding(vertical = 8.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -217,7 +241,7 @@ fun ListRow(
 
 @Composable
 fun ToggleRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, subtitle: String? = null, enabled: Boolean = true) {
-    Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable(enabled = enabled) { onChange(!checked) }.padding(vertical = 6.dp),
+    Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable(enabled = enabled && LocalMay.current) { onChange(!checked) }.padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
@@ -235,7 +259,7 @@ fun Field(
     singleLine: Boolean = true, placeholder: String? = null, enabled: Boolean = true, uri: Boolean = false,
 ) {
     OutlinedTextField(
-        value, onChange, modifier.fillMaxWidth(), label = { Text(label) }, enabled = enabled,
+        value, onChange, modifier.fillMaxWidth(), label = { Text(label) }, enabled = enabled && LocalMay.current, colors = fieldColors(),
         supportingText = hint?.let { { Text(it) } }, singleLine = singleLine,
         placeholder = placeholder?.let { { Text(it) } },
         // Bez automatických oprav: z „http“ dělaly „https“ a měnily příkazy, cesty i názvy.
@@ -271,7 +295,7 @@ fun LockedCard(perm: String) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.Lock, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.width(12.dp))
-            Text("Nemáš oprávnění „${cz.rpicore.app.core.model.Perm.LABELS[perm] ?: perm}“ k této sekci.", style = MaterialTheme.typography.bodyMedium)
+            Text("Nemáš oprávnění „${Perm.label(perm)}“ k této sekci.", style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
@@ -287,7 +311,7 @@ fun ConfirmDialog(title: String, text: String, confirm: String = "Potvrdit", dan
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
-        text = { Text(text) },
+        text = if (text.isEmpty()) null else ({ Text(text) }),
         confirmButton = {
             TextButton(onClick = { onDismiss(); onConfirm() }) {
                 Text(confirm, color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
@@ -333,7 +357,8 @@ fun OutputDialog(title: String, text: String, onDismiss: () -> Unit, extra: (@Co
 
 @Composable
 fun SmallIconButton(icon: ImageVector, label: String, onClick: () -> Unit, tint: Color = MaterialTheme.colorScheme.onSurfaceVariant, enabled: Boolean = true) {
-    androidx.compose.material3.IconButton(onClick = onClick, enabled = enabled) { Icon(icon, contentDescription = label, tint = if (enabled) tint else tint.copy(alpha = 0.4f)) }
+    val on = enabled && LocalMay.current
+    androidx.compose.material3.IconButton(onClick = onClick, enabled = on) { Icon(icon, contentDescription = label, tint = if (on) tint else tint.copy(alpha = 0.4f)) }
 }
 
 @Composable

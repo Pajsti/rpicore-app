@@ -61,24 +61,24 @@ data class PageInfo(
 
 object Pages {
     val overview = PageInfo("overview", "Přehled", Icons.Default.Home)
-    val feeder = PageInfo("feeder", "Krmítko", cz.rpicore.app.ui.components.RpIcons.Fish, "Krmení rybiček podle plánu", "Domácnost", Perm.FEEDER, "fishfeeder")
-    val camera = PageInfo("camera", "Kamera", Icons.Default.Videocam, "Stream, nahrávání, pohyb", "Domácnost", null, "camera")
-    val media = PageInfo("media", "Média", Icons.Default.MusicNote, "MPD, rádio, Spotify, Bluetooth", "Domácnost", Perm.MODULES, "media")
-    val smarthome = PageInfo("smarthome", "Chytrá domácnost", Icons.Default.Thermostat, "Home Assistant, senzory, MQTT", "Domácnost", Perm.CONFIG, "smarthome")
-    val automation = PageInfo("automation", "Automatizace", Icons.Default.Bolt, "GPIO, pravidla, tlačítka", "Domácnost", Perm.CONFIG, "automation")
+    val feeder = PageInfo("feeder", "Krmítko", cz.rpicore.app.ui.components.RpIcons.Fish, "Krmení rybiček podle plánu", "Domácnost", module = "fishfeeder")
+    val camera = PageInfo("camera", "Kamera", Icons.Default.Videocam, "Stream, nahrávání, pohyb", "Domácnost", module = "camera")
+    val media = PageInfo("media", "Média", Icons.Default.MusicNote, "MPD, rádio, Spotify, Bluetooth", "Domácnost", module = "media")
+    val smarthome = PageInfo("smarthome", "Chytrá domácnost", Icons.Default.Thermostat, "Home Assistant, senzory, MQTT", "Domácnost", module = "smarthome")
+    val automation = PageInfo("automation", "Automatizace", Icons.Default.Bolt, "GPIO, pravidla, tlačítka", "Domácnost", module = "automation")
     val wled = PageInfo("wled", "LED pásek", Icons.Default.Lightbulb, "WLED – barvy, efekty, jas", "Domácnost")
-    val cast = PageInfo("googlecast", "Google Cast", Icons.Default.Cast, "Chromecast a Google Home", "Domácnost", Perm.CAST, "googlecast")
-    val network = PageInfo("network", "Síť", Icons.Default.Public, "Pi-hole, WireGuard, hotspot, WOL", "Síť a služby", Perm.CONFIG, "network")
+    val cast = PageInfo("googlecast", "Google Cast", Icons.Default.Cast, "Chromecast a Google Home", "Domácnost", module = "googlecast")
+    val network = PageInfo("network", "Síť", Icons.Default.Public, "Pi-hole, WireGuard, hotspot, WOL", "Síť a služby", module = "network")
     val pihole = PageInfo("pihole", "Pi-hole", Icons.Default.Shield, "Administrace Pi-hole (web)", "Síť a služby")
-    val storage = PageInfo("storage", "Úložiště", Icons.Default.Storage, "Samba, USB disky", "Síť a služby", Perm.CONFIG, "storage")
-    val tunnel = PageInfo("tunnel", "Tunel", Icons.Default.Link, "Cloudflare / ngrok / bore", "Síť a služby", Perm.CONFIG, "tunnel")
-    val tailscale = PageInfo("tailscale", "Tailscale", Icons.Default.VpnLock, "Soukromá VPN síť", "Síť a služby")
-    val utility = PageInfo("utility", "Monitor", cz.rpicore.app.ui.components.RpIcons.Activity, "Statistiky, throttle, cron", "Nástroje", null, "utility")
-    val dev = PageInfo("dev", "Vývoj", Icons.Default.Code, "HTTP server, skripty, procesy", "Nástroje", Perm.CONFIG, "dev")
-    val logs = PageInfo("logs", "Logy", Icons.Default.Description, "Log RPIcore, živě", "Nástroje", Perm.CONSOLE)
+    val storage = PageInfo("storage", "Úložiště", Icons.Default.Storage, "Samba, USB disky", "Síť a služby", module = "storage")
+    val tunnel = PageInfo("tunnel", "Tunel", Icons.Default.Link, "Cloudflare / ngrok / bore", "Síť a služby", module = "tunnel")
+    val tailscale = PageInfo("tailscale", "Tailscale", Icons.Default.VpnLock, "Soukromá VPN síť", "Síť a služby", Perm.CONSOLE)
+    val utility = PageInfo("utility", "Monitor", cz.rpicore.app.ui.components.RpIcons.Activity, "Statistiky, throttle, cron", "Nástroje", module = "utility")
+    val dev = PageInfo("dev", "Vývoj", Icons.Default.Code, "HTTP server, skripty, procesy", "Nástroje", module = "dev")
+    val logs = PageInfo("logs", "Logy", Icons.Default.Description, "Log RPIcore, živě", "Nástroje", Perm.LOGS)
     val terminal = PageInfo("terminal", "Terminál", Icons.Default.Terminal, "Příkazy jako root", "Nástroje", Perm.CONSOLE)
     val system = PageInfo("system", "Systém", Icons.Default.Tune, "Restart, heslo, ventilátor", "Správa")
-    val acl = PageInfo("acl", "Přístup", Icons.Default.People, "Oprávnění podle IP", "Správa", Perm.CONFIG)
+    val acl = PageInfo("acl", "Přístup", Icons.Default.People, "Role a oprávnění zařízení", "Správa", Perm.ADMIN)
     val events = PageInfo("events", "Historie událostí", Icons.Default.Notifications, "Oznámení ze serveru", "Aplikace")
     val settings = PageInfo("settings", "Nastavení", Icons.Default.Settings, "Servery, oznámení, vzhled", "Aplikace")
 
@@ -94,7 +94,8 @@ object Pages {
     fun moduleIcon(name: String) = byModule[name]?.icon ?: if (name == "webui") Icons.Default.Dns else Icons.Default.Hub
     fun moduleRoute(name: String) = byModule[name]?.route ?: "module/$name"
 
-    fun visible(p: PageInfo, s: Status?) = s == null || p.perm == null || s.can(p.perm)
+    /** Stránka modulu je pro toho, kdo na ní má co vidět, ostatní podle svého oprávnění. */
+    fun visible(p: PageInfo, s: Status?) = s == null || s.can(p.perm) && (p.module == null || s.sees(p.module))
     val genericIcon = Icons.Default.Apps
 }
 
@@ -104,7 +105,7 @@ fun ModuleHeader(name: String, s: Status?, actions: Actions) {
     val g = LocalGraph.current
     val m = s?.module(name)
     val st = m?.status ?: ModStatus.UNKNOWN
-    val can = s?.can(Perm.MODULES) == true
+    val can = s?.can("modules:$name") == true
     val confirm = cz.rpicore.app.ui.components.rememberConfirm()
     SectionCard(Pages.moduleTitle(name), Pages.moduleIcon(name), subtitle = listOfNotNull(Pages.forModule(name)?.desc,
         m?.version?.takeIf { it.isNotBlank() }?.let { "v$it" }).joinToString(" · ")) {
@@ -124,7 +125,7 @@ fun ModuleHeader(name: String, s: Status?, actions: Actions) {
                 onRestart = { actions.run("mod:$name", "${Pages.moduleTitle(name)}: restartováno") { g.api.module("restart", name) } })
         }
         if (st == ModStatus.ERROR) Note("Modul se nepodařilo spustit – podrobnosti najdeš v logu.", NoteKind.ERR,
-            action = if (s?.can(Perm.CONSOLE) == true) ({ TextButton(onClick = { LocalNavHolder.nav("logs") }) { Text("Logy") } }) else null)
+            action = if (s?.can(Perm.LOGS) == true) ({ TextButton(onClick = { LocalNavHolder.nav("logs") }) { Text("Logy") } }) else null)
     }
     confirm.Dialog()
 }
@@ -135,7 +136,7 @@ fun NeedRunning(name: String, s: Status?, actions: Actions, what: String = "Tato
     if (s == null || s.running(name)) return
     val g = LocalGraph.current
     Note("$what vyžaduje běžící modul ${Pages.moduleTitle(name)}.", NoteKind.WARN,
-        action = if (s.can(Perm.MODULES)) ({ TextButton(onClick = { actions.run("mod:$name", "Spuštěno") { g.api.module("start", name) } }) { Text("Spustit") } }) else null)
+        action = if (s.can("modules:$name")) ({ TextButton(onClick = { actions.run("mod:$name", "Spuštěno") { g.api.module("start", name) } }) { Text("Spustit") } }) else null)
 }
 
 /** Navigace mimo composable kontext (z lambdy v Note). */

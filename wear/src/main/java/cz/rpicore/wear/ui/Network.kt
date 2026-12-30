@@ -20,6 +20,7 @@ import cz.rpicore.app.core.json.double
 import cz.rpicore.app.core.json.get
 import cz.rpicore.app.core.json.objects
 import cz.rpicore.app.core.json.str
+import cz.rpicore.app.core.model.Perm
 import cz.rpicore.app.core.net.RequestClass
 import kotlinx.coroutines.delay
 
@@ -45,9 +46,12 @@ fun NetworkScreen() {
     val g = LocalGraph.current
     val s by g.server.status.collectAsStateWithLifecycle()
     val actions = rememberActions()
-    val tail = rememberLoad("mytail") { g.api.system("mytail") }
-    val wol = rememberLoad("wol") { g.api.wolDevices()["devices"].objects() }
-    val phOn = s?.running("network") == true
+    val system = s?.can(Perm.SYSTEM) == true
+    val sees = s?.sees("network") == true
+    val control = s?.can("modules:network") == true
+    val tail = rememberLoad("mytail", system) { if (system) g.api.system("mytail") else null }
+    val wol = rememberLoad("wol", sees) { if (sees) g.api.wolDevices()["devices"].objects() else null }
+    val phOn = sees && s?.running("network") == true
     val ph = rememberLoad("ph", phOn) { if (phOn) g.api.call("network", "pihole_status") else null }
     var ask by remember { mutableStateOf<Pair<Switch, Boolean>?>(null) }
 
@@ -57,8 +61,8 @@ fun NetworkScreen() {
 
     ListScreen {
         item { Header("Síť") }
-        item { Header("Tailscale") }
-        when {
+        if (system) item { Header("Tailscale") }
+        if (system) when {
             tail.data == null && tail.error != null -> item { ErrorBox(tail.error) { tail.reload() } }
             tail.data == null -> item { Spinner() }
             else -> MYTAIL.forEach { sw ->
@@ -71,15 +75,15 @@ fun NetworkScreen() {
             }
         }
 
-        item { Header("Probudit (WoL)") }
-        when {
+        if (sees) item { Header("Probudit (WoL)") }
+        if (sees) when {
             wol.data == null && wol.error != null -> item { ErrorBox(wol.error) { wol.reload() } }
             wol.data == null -> item { Spinner() }
             wol.data.isEmpty() -> item { Note("Žádná uložená zařízení – přidej je v telefonu (Síť › Wake-on-LAN).") }
             else -> wol.data.forEach { d ->
                 val mac = d["mac"].str.orEmpty()
                 item {
-                    ActionButton(raw(d["name"].str).ifBlank { "Bez názvu" }, Icons.Default.Computer, enabled = !actions.isBusy("wol:$mac"), secondary = raw(mac)) {
+                    ActionButton(raw(d["name"].str).ifBlank { "Bez názvu" }, Icons.Default.Computer, enabled = control && !actions.isBusy("wol:$mac"), secondary = raw(mac)) {
                         actions.run("wol:$mac", "Probouzím") { g.api.wolWake(mac, d["broadcast"].str ?: "255.255.255.255") }
                     }
                 }
@@ -93,14 +97,14 @@ fun NetworkScreen() {
                 item { InfoRow("Zablokováno", "${fmt1(st["ads_percent"].double ?: 0.0)} %") }
                 item { InfoRow("FTL", if (p["ftl_active"].bool == true) "běží" else "stojí") }
             } ?: item { if (ph.error != null) ErrorBox(ph.error) { ph.reload() } else Spinner() }
-            item {
+            if (control) item {
                 ActionButton("Pauza 5 min", Icons.Default.Pause, enabled = !actions.isBusy("ph")) {
                     actions.run("ph", "Pi-hole pozastaven", onDone = { delay(1500); ph.reload() }) {
                         g.api.call("network", "pihole_disable", 300, cls = RequestClass.IDEMPOTENT_WRITE)
                     }
                 }
             }
-            item {
+            if (control) item {
                 ActionButton("Zapnout blokování", Icons.Default.Shield, enabled = !actions.isBusy("ph")) {
                     actions.run("ph", "Pi-hole zapnut", onDone = { delay(1500); ph.reload() }) {
                         g.api.call("network", "pihole_enable", cls = RequestClass.IDEMPOTENT_WRITE)

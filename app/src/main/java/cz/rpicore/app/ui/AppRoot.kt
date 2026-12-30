@@ -79,6 +79,7 @@ import cz.rpicore.app.AppGraph
 import cz.rpicore.app.core.data.ConnState
 import cz.rpicore.app.core.net.EndpointId
 import cz.rpicore.app.ui.components.Dot
+import cz.rpicore.app.ui.guard.LocalRights
 import cz.rpicore.app.ui.screens.*
 import cz.rpicore.app.ui.theme.LocalSemantic
 
@@ -174,7 +175,8 @@ private fun Shell(g: AppGraph, nav: NavHostController, snack: SnackbarHostState)
             containerColor = MaterialTheme.colorScheme.background,
         ) { pad ->
             val dir = LocalLayoutDirection.current
-            CompositionLocalProvider(LocalRefresh provides refreshes, LocalBelow provides if (WindowInsets.isImeVisible) 0.dp else pad.calculateBottomPadding()) {
+            CompositionLocalProvider(LocalRefresh provides refreshes, LocalRights provides status?.perms,
+                LocalBelow provides if (WindowInsets.isImeVisible) 0.dp else pad.calculateBottomPadding()) {
             NavHost(nav, startDestination = "overview", Modifier.padding(pad.calculateStartPadding(dir), pad.calculateTopPadding(), pad.calculateEndPadding(dir))) {
                 page("overview") { OverviewScreen() }
                 page("feeder") { FeederScreen() }
@@ -234,7 +236,8 @@ private fun androidx.navigation.NavGraphBuilder.page(route: String, content: @Co
     composable(route) { e ->
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             Column(
-                Modifier.widthIn(max = 900.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
+                // na celou výšku, ať jde schovaná horní lišta stáhnout zpět i na krátké stránce
+                Modifier.widthIn(max = 900.dp).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 ConnectionBanner()

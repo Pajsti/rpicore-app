@@ -53,11 +53,13 @@ fun HomeScreen(go: (String) -> Unit) {
                 }
             }
         }
+        // Dokud se nenačte stav, jsou tu všechny obrazovky, pak jen ty, na které má zařízení právo.
+        fun sees(module: String) = s?.sees(module) != false
         val m = s?.media
-        item {
+        if (sees("media")) item {
             NavButton("Média", Icons.Default.MusicNote, m?.takeIf { it.active }?.let { m -> raw(listOf(m.title, m.artist).filter(String::isNotBlank).joinToString(" – ")).ifEmpty { null } }) { go("media") }
         }
-        item {
+        if (sees("fishfeeder")) item {
             val f = s?.feeder
             NavButton("Krmítko", WearIcons.Fish, when {
                 f == null -> null
@@ -66,10 +68,13 @@ fun HomeScreen(go: (String) -> Unit) {
                 else -> null
             }) { go("feeder") }
         }
-        item { NavButton("Kamera", Icons.Default.Videocam, s?.module("camera")?.status?.label) { go("camera") } }
+        if (sees("camera")) item { NavButton("Kamera", Icons.Default.Videocam, s?.module("camera")?.status?.label) { go("camera") } }
         item { NavButton("Klima", Icons.Default.Thermostat, s?.climate?.pressureSea?.let { "${fmt0(it)} hPa" }) { go("climate") } }
         item { NavButton("WLED", Icons.Default.Lightbulb) { go("wled") } }
-        item { NavButton("Moduly", Icons.Default.Widgets, s?.let { st -> "${st.modules.values.count { it.status == cz.rpicore.app.core.model.ModStatus.RUNNING }}/${st.modules.size} běží" }) { go("modules") } }
+        val modules = s?.let { st -> st.modules.values.filter { st.sees(it.name) } }
+        if (modules?.isEmpty() != true) item {
+            NavButton("Moduly", Icons.Default.Widgets, modules?.let { "${it.count { m -> m.status == cz.rpicore.app.core.model.ModStatus.RUNNING }}/${it.size} běží" }) { go("modules") }
+        }
         item { NavButton("Systém", Icons.Default.Memory, s?.stats?.let { "CPU ${fmt0(it.cpuPercent)} % · ${fmt0(it.cpuTemp)} °C" }) { go("system") } }
         item { NavButton("Nastavení", Icons.Default.Settings) { go("settings") } }
     }

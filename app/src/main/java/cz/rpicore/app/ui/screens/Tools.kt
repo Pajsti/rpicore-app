@@ -36,6 +36,18 @@ import cz.rpicore.app.core.json.*
 import cz.rpicore.app.core.model.Perm
 import cz.rpicore.app.ui.*
 import cz.rpicore.app.ui.components.*
+import cz.rpicore.app.ui.guard.AssistChip
+import cz.rpicore.app.ui.guard.Button
+import cz.rpicore.app.ui.guard.FilledTonalButton
+import cz.rpicore.app.ui.guard.FilterChip
+import cz.rpicore.app.ui.guard.IconButton
+import cz.rpicore.app.ui.guard.may
+import cz.rpicore.app.ui.guard.Only
+import cz.rpicore.app.ui.guard.OutlinedButton
+import cz.rpicore.app.ui.guard.SegmentedButton
+import cz.rpicore.app.ui.guard.Slider
+import cz.rpicore.app.ui.guard.Switch
+import cz.rpicore.app.ui.guard.TextButton
 import cz.rpicore.app.ui.theme.LocalSemantic
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -51,18 +63,20 @@ import kotlinx.serialization.json.JsonObject
 fun DevScreen() = ConfigModulePage("dev") { cfg, running, actions, reload ->
     val g = LocalGraph.current
     val http = cfg["http"].obj
-    val scripts = rememberLoad("sc", enabled = running) { g.api.call("dev", "list_scripts").strings() }
-    val procs = rememberLoad("pr", pollMs = 10_000, enabled = running) { g.api.call("dev", "list_processes").objects() }
+    val console = may(Perm.CONSOLE)
+    val scripts = rememberLoad("sc", enabled = running && console) { g.api.call("dev", "list_scripts").strings() }
+    val procs = rememberLoad("pr", pollMs = 10_000, enabled = running && console) { g.api.call("dev", "list_processes").objects() }
     var out by remember { mutableStateOf<Pair<String, String>?>(null) }
     val confirm = rememberConfirm()
     var en by remember { mutableStateOf(http?.get("enabled").bool == true) }
     var root by remember { mutableStateOf(http?.get("root_dir").str ?: "~/www") }
     var port by remember { mutableStateOf(http?.get("port").str ?: "8000") }
-    SectionCard("HTTP souborový server", Icons.Default.Public) {
+    SectionCard("HTTP souborový server", Icons.Default.Public, need = listOf(Perm.CONSOLE)) {
         ToggleRow("Zapnuto", en, { en = it }, "Port $port")
         Field("Kořenová složka", root, { root = it }); Field("Port", port, { port = it.filter(Char::isDigit) }, number = true)
         Button(onClick = { actions.run("http", "Uloženo – restartuj modul") { g.api.setConfig("dev", mapOf("http.enabled" to en, "http.root_dir" to root, "http.port" to (port.toIntOrNull() ?: 8000.also { port = "$it" }))) } }) { Text("Uložit") }
     }
+    if (!console) return@ConfigModulePage
     SectionCard("Skripty (~/scripts)", Icons.Default.Code) {
         val l = scripts.data.orEmpty()
         if (l.isEmpty()) Empty(if (running) "Žádné .py skripty v ~/scripts" else "Modul neběží")
@@ -121,10 +135,10 @@ fun UtilityScreen() {
         { m -> StatTile(Icons.Default.Dns, "RAM", fmt(x.ramPercent, 0, " %"), "", x.ramPercent, levelColor(x.ramPercent, 75.0, 90.0), m) },
         { m -> StatTile(Icons.Default.Wifi, "Síť od startu", "↓ " + gb(x.netRecvMb), "↑ " + gb(x.netSentMb), null, LocalSemantic.current.accent2, m) },
     ))
-    if (!st.can(Perm.CONFIG)) return
+    if (!st.can("read:utility")) return
     val running = st.running("utility")
     val cfgL = rememberLoad("cfg") { g.api.config("utility").obj ?: JsonObject(emptyMap()) }
-    val jobs = rememberLoad("jobs", enabled = running && st.can(Perm.MODULES)) { g.api.call("utility", "list_jobs").objects() }
+    val jobs = rememberLoad("jobs", enabled = running) { g.api.call("utility", "list_jobs").objects() }
     val confirm = rememberConfirm()
     cfgL.data?.let { cfg -> key(cfgL.version) {
         val thr = cfg["throttle"].obj
@@ -134,7 +148,7 @@ fun UtilityScreen() {
         var ram by remember { mutableStateOf(thr?.get("ram_threshold").str ?: "92") }
         var temp by remember { mutableStateOf(thr?.get("temp_threshold").str ?: "80") }
         var iv by remember { mutableStateOf(cfg["monitor_interval"].str ?: "10") }
-        SectionCard("Chytrý throttle", Icons.Default.Speed) {
+        SectionCard("Chytrý throttle", Icons.Default.Speed, need = listOf("config:utility")) {
             ToggleRow("Hlídat zátěž", en, { en = it }, "Varuje při přehřátí / vysoké zátěži.")
             ToggleRow("Automaticky zastavovat moduly", auto, { auto = it }, "Krmítko a Web UI se nikdy nezastaví.")
             Field("CPU %", cpu, { cpu = it.filter(Char::isDigit) }, number = true); Field("RAM %", ram, { ram = it.filter(Char::isDigit) }, number = true)
@@ -146,7 +160,7 @@ fun UtilityScreen() {
         ClimateSettings(cfg["climate"].obj, st.climate, running, actions)
     } }
     var n by remember { mutableStateOf("") }; var sch by remember { mutableStateOf("") }; var cmd by remember { mutableStateOf("") }
-    if (st.can(Perm.MODULES)) SectionCard("Plánované úlohy", Icons.Default.Schedule) {
+    SectionCard("Plánované úlohy", Icons.Default.Schedule, need = listOf(Perm.CONSOLE)) {
         val l = jobs.data.orEmpty()
         if (l.isEmpty()) Empty(if (running) "Žádné úlohy" else "Modul neběží")
         l.forEach { j ->
@@ -175,7 +189,7 @@ fun CastScreen() {
     val actions = rememberActions()
     ModuleHeader("googlecast", s, actions)
     val st = s ?: return
-    if (!st.can(Perm.CAST)) { LockedCard(Perm.CAST); return }
+    if (!st.sees("googlecast")) { LockedCard(Perm.CAST); return }
     val running = st.running("googlecast")
     val devs = rememberLoad("d", enabled = running) { g.api.call("googlecast", "list_devices").objects() }
     var volDev by remember { mutableStateOf<Pair<String, Float>?>(null) }
@@ -188,29 +202,31 @@ fun CastScreen() {
                 out = if (o?.get("exit_code").int == 0) "Hotovo – restartuj modul Google Cast." else raw(o?.get("stdout").str ?: o?.get("stderr").str ?: o?.get("error").str) }) {
                 g.api.shell("~/.rpicore-venv/bin/pip install pychromecast zeroconf 2>&1 | tail -5", 910_000) } }) { Text("Nainstalovat pychromecast") }
     }
-    SectionCard("Zařízení v síti", Icons.Default.Cast, actions = { if (running) TextButton(enabled = !actions.isBusy("disc"), onClick = { actions.toast("Hledám zařízení (~10 s)…")
-        actions.run("disc", refresh = false, onDone = { devs.reload() }) { g.api.call("googlecast", "discover", cls = IDEMP, timeoutMs = 30_000) } }) { Text("Hledat") } }) {
+    SectionCard("Zařízení v síti", Icons.Default.Cast, actions = { if (running) Only(Perm.CAST) { TextButton(enabled = !actions.isBusy("disc"), onClick = { actions.toast("Hledám zařízení (~10 s)…")
+        actions.run("disc", refresh = false, onDone = { devs.reload() }) { g.api.call("googlecast", "discover", cls = IDEMP, timeoutMs = 30_000) } }) { Text("Hledat") } } }) {
         val l = devs.data.orEmpty()
         if (l.isEmpty()) Empty(if (running) "Nic nenalezeno – klikni Hledat" else "Modul neběží")
         l.forEach { d ->
             val n = d["name"].str.orEmpty()
             ListRow(raw(n), listOfNotNull(raw(d["model"].str ?: d["type"].str).ifEmpty { null }, d["host"].str?.let { raw(it) }, d["app"].str?.takeIf { it != "—" }?.let { raw(it) } ?: "nečinné",
                 d["volume"].int?.let { "$it %" }, if (d["muted"].bool == true) "ztlumeno" else null).joinToString(" · "), Icons.Default.Cast) {
-                SmallIconButton(Icons.Default.VolumeUp, "Hlasitost", { volDev = n to (d["volume"].int ?: 50).toFloat() })
-                SmallIconButton(Icons.Default.PlayArrow, "Pustit", { mediaDev = n }, LocalSemantic.current.ok)
-                SmallIconButton(Icons.Default.Stop, "Zastavit", { actions.run("quit:$n", "Zastaveno", onDone = { delay(1_200); devs.reload() }) { g.api.call("googlecast", "quit_app", n, cls = IDEMP) } })
+                Only(Perm.CAST) {
+                    SmallIconButton(Icons.Default.VolumeUp, "Hlasitost", { volDev = n to (d["volume"].int ?: 50).toFloat() })
+                    SmallIconButton(Icons.Default.PlayArrow, "Pustit", { mediaDev = n }, LocalSemantic.current.ok)
+                    SmallIconButton(Icons.Default.Stop, "Zastavit", { actions.run("quit:$n", "Zastaveno", onDone = { delay(1_200); devs.reload() }) { g.api.call("googlecast", "quit_app", n, cls = IDEMP) } })
+                }
             }
         }
     }
-    val mode = rememberLoad("cm", st.running("camera"), enabled = st.running("camera")) { g.api.call("camera", "get_mode").str }
-    SectionCard("Kamera – Doma / Pryč", Icons.Default.Videocam) {
+    val mode = rememberLoad("cm", st.running("camera"), enabled = st.running("camera") && st.can(Perm.VIEW_STREAM, "read:camera")) { g.api.call("camera", "get_mode").str }
+    if (st.can(Perm.VIEW_STREAM, "read:camera", Perm.MOTION)) SectionCard("Kamera – Doma / Pryč", Icons.Default.Videocam, need = listOf(Perm.MOTION)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Režim: ", style = MaterialTheme.typography.bodyMedium)
             mode.data?.let { Badge(if (it == "away") "Pryč" else "Doma", if (it == "away") LocalSemantic.current.ok else LocalSemantic.current.warn) }
         }
         Buttons {
             listOf("away" to "Pryč (aktivní)", "home" to "Doma", "toggle" to "Přepnout").forEach { (m, l) ->
-                OutlinedButton(enabled = st.can(Perm.MOTION), onClick = { actions.run("cm", onDone = { r -> mode.reload()
+                OutlinedButton(onClick = { actions.run("cm", onDone = { r -> mode.reload()
                     actions.toast(if ((r as? JsonElement)?.get("mode").str == "away") "Kamera: Pryč (aktivní)" else "Kamera: Doma (neaktivní)") }) { g.api.cameraMode(m) } }) { Text(l) }
             }
         }
@@ -229,7 +245,7 @@ fun CastScreen() {
             })
     }
     // Own stations as a shortcut.
-    val radios = rememberLoad("castradio", enabled = mediaDev != null && st.running("media") && st.can(Perm.MODULES)) {
+    val radios = rememberLoad("castradio", enabled = mediaDev != null && st.running("media") && st.can("read:media")) {
         g.api.media("list_radio").objects().filter { !isDash(it["url"].str.orEmpty()) }.take(12) }
     mediaDev?.let { dev ->
         var url by remember(dev) { mutableStateOf("") }; var ct by remember(dev) { mutableStateOf("audio/mpeg") }; var title by remember(dev) { mutableStateOf("RPIcore") }
@@ -266,7 +282,7 @@ internal fun logRest(have: List<String>, fresh: List<String>): List<String>? {
 fun LogsScreen() {
     val g = LocalGraph.current
     val s by g.server.status.collectAsStateWithLifecycle()
-    if (s?.can(Perm.CONSOLE) == false) { Column(Modifier.padding(12.dp)) { LockedCard(Perm.CONSOLE) }; return }
+    if (s?.can(Perm.LOGS) == false) { Column(Modifier.padding(12.dp)) { LockedCard(Perm.LOGS) }; return }
     val lines = remember { mutableStateListOf<LogLine>() }
     var filter by remember { mutableStateOf("") }
     var level by remember { mutableStateOf("") }
@@ -477,7 +493,7 @@ private fun ClimateSettings(cl: JsonObject?, now: cz.rpicore.app.core.model.Clim
     var iv by remember { mutableStateOf(cl?.get("interval").double?.toInt()?.toString() ?: "30") }
     var bus by remember { mutableStateOf(cl?.get("bus").double?.toInt()?.toString() ?: "3") }
     var addr by remember { mutableStateOf(cl?.get("address").str ?: "0x76") }
-    SectionCard("Čidlo klimatu", Icons.Default.Thermostat) {
+    SectionCard("Čidlo klimatu", Icons.Default.Thermostat, need = listOf("config:utility")) {
         Text(when {
             now == null -> "Čidlo vypnuté nebo modul Monitor neběží."
             now.error != null && !now.hasData -> "Čidlo neodpovídá: ${now.error}"

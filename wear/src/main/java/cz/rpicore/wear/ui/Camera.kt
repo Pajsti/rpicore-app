@@ -66,7 +66,7 @@ fun CameraScreen(go: (String) -> Unit) {
             }
         }
         if (mode != "home" && canView) item { Note("Klepni na obraz pro celou obrazovku") }
-        if (s?.can(Perm.FILES) != false) item { NavButton("Historie pohybu", Icons.Default.History) { go("motion") } }
+        if (s?.can(Perm.FILES_VIEW) != false) item { NavButton("Historie pohybu", Icons.Default.History) { go("motion") } }
         if (s?.can(Perm.MOTION) != false) item {
             val away = mode != "home"
             ActionButton(if (away) "Režim: Pryč" else "Režim: Doma", if (away) Icons.Default.Shield else Icons.Default.Home,

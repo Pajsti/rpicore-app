@@ -29,6 +29,11 @@ import cz.rpicore.app.core.json.*
 import cz.rpicore.app.core.model.RuleCommands
 import cz.rpicore.app.core.model.RuleCommands.Kind
 import cz.rpicore.app.ui.components.*
+import cz.rpicore.app.ui.guard.Button
+import cz.rpicore.app.ui.guard.fieldColors
+import cz.rpicore.app.ui.guard.LocalMay
+import cz.rpicore.app.ui.guard.OutlinedButton
+import cz.rpicore.app.ui.guard.TextButton
 import cz.rpicore.app.ui.i18n.Icon
 import cz.rpicore.app.ui.i18n.Text
 import cz.rpicore.app.ui.i18n.tr
@@ -111,7 +116,7 @@ internal fun CommandField(label: String, kind: Kind, commands: RuleCommands, sta
                 if (f.isFocused && !focused && known && command.isEmpty()) list.show(state, all = true)
                 if (!f.isFocused && focused && list.of === state) list.close()
                 focused = f.isFocused
-            }, label = { Text(label) }, singleLine = true,
+            }, enabled = LocalMay.current, colors = fieldColors(), label = { Text(label) }, singleLine = true,
                 placeholder = { Text(if (known) "Vyber ze seznamu, nebo piš" else raw(sample)) },
                 supportingText = hint?.let { { Text(it) } },
                 trailingIcon = if (!known) null else ({

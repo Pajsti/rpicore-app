@@ -1,11 +1,17 @@
 package cz.rpicore.app
 
+import cz.rpicore.app.ui.screens.Frames
+import cz.rpicore.app.ui.screens.MotionAt
 import cz.rpicore.app.ui.screens.MotionMap
 import cz.rpicore.app.ui.screens.MotionScan
+import cz.rpicore.app.ui.screens.MotionSetup
 import cz.rpicore.app.ui.screens.Zone
+import cz.rpicore.app.ui.screens.findMotion
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.BitSet
+import java.util.Collections
 
 class CameraMotionTest {
     private val w = MotionMap.W
@@ -153,6 +159,50 @@ class CameraMotionTest {
             val hits = (0 until 60).filter { i -> scan.next(i * step, if (i == 20) frame(0, 40) else ref) != null }
             assertEquals("$step ms", listOf(20, 20 + back), hits)
         }
+    }
+
+    /** Záznam o [n] snímcích po [step] ms, z kterých je zatím stažených [loaded]. */
+    private inner class Clip(val n: Int, val step: Long = 250, var loaded: Int = n, val frame: (Int) -> IntArray?) : Frames {
+        val read: MutableList<Int> = Collections.synchronizedList(mutableListOf<Int>())
+        override val size get() = loaded
+        override val complete get() = loaded == n
+        override val durationMs get() = n * step
+        override fun time(i: Int): Long { check(i < loaded) { "snímek $i ještě není" }; return i * step }
+        override fun grid(i: Int): Frames.Grid? { read += i; return frame(i)?.let { Frames.Grid(it, gh) { null } } }
+    }
+
+    private fun search(c: Clip, sens: Double = 75.0, watching: () -> Int = { 0 }): List<Int> {
+        val out = sortedMapOf<Int, MotionAt>()
+        var searched = 0
+        runBlocking { findMotion(c, MotionSetup(emptyList(), sens), watching) { new, n -> out += new; assertTrue(n >= searched); searched = n } }
+        assertEquals("prohledané všechno", c.n, searched)
+        return out.keys.toList()
+    }
+
+    @Test fun searchingARecordingFindsTheSameWhateverTheOrder() {
+        val all = found(75.0, ::walk)
+        assertEquals(all, search(Clip(60, frame = ::walk)))
+        // začne tam, kde se člověk dívá, a zbytek doplní; přehrávání mezitím běží, přeskočí dozadu a na konec
+        val c = Clip(60, frame = ::walk)
+        val places = ArrayDeque(listOf(40, 41, 42, 25, 26, 59, 59, 3))
+        assertEquals(all, search(c) { places.removeFirstOrNull() ?: 0 })
+        assertEquals((38..45).toSet(), c.read.take(8).toSet())     // čtou se najednou, na pořadí nezáleží
+    }
+
+    @Test fun searchesWhatIsDownloadedAndWaitsForTheRest() {
+        val c = Clip(60, loaded = 5, frame = ::walk)
+        var polls = 0
+        val hits = search(c) { if (++polls % 3 == 0) c.loaded = (c.loaded + 9).coerceAtMost(c.n); c.loaded - 1 }
+        assertEquals(found(75.0, ::walk), hits)
+    }
+
+    @Test fun damagedFramesAreSkippedAndLongRecordingsCheckedSparsely() {
+        assertEquals(found(75.0, ::walk) - listOf(25, 30), search(Clip(60) { if (it == 25 || it == 30) null else walk(it) }))
+        val still = picture(0)
+        val hour = Clip(36_000, step = 100) { still }
+        assertTrue(search(hour).isEmpty())
+        assertTrue("${hour.read.size}", hour.read.size in 3_000..4_000)
+        assertEquals(hour.read.size, hour.read.distinct().size)
     }
 
     @Test fun averagesPictureIntoGrid() {

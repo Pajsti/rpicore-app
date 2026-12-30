@@ -6,7 +6,8 @@ Mirrors the REAL server semantics verified in rpicore_fixed/.../webui/module.py:
   * HTTP/1.0, JSON, module errors are HTTP 200 + {"ok": false, "error": ...}
   * cookie auth `rpicore_sess`, sessions only in memory (POST /api/server restart drops them)
   * login: wrong password -> 200 {"ok": false}; 5 fails / 300 s -> 429 {"error": "locked"} for 60 s
-  * 401 {"ok": false, "error": "unauthorized"}, 403 {"error": "Nemáš oprávnění: <perm>", "perm": ...}
+  * 401 {"ok": false, "error": "unauthorized"}, 403 {"error": "Nemáš oprávnění: <label>", "perm": ..., "module": ...}
+  * roles read / editor / admin / default / custom and rights like in webui/rights.py
   * public: /manifest.webmanifest, /login ; everything else needs a session
   * /api/call blocks `_x`, start/stop/restart/load/unload/configure
   * camera.get_status_info leaks `stream_token` (like the real one)
@@ -17,7 +18,7 @@ Optional features NOT in the real server (proposed changes), enabled by flags:
   --with-s3   status.media gets album/file/songid/repeat/random/active_output [S-3]
 
 Usage:  python3 fake_rpicore.py [--port 8888] [--password rpicore]
-                                [--mode login_only|acl] [--perms a,b,c]
+                                [--mode login_only|acl] [--role read|editor|admin|default] [--perms a,b:camera,c]
                                 [--with-s1] [--with-s2] [--with-s3]
 Test hooks (NOT in the real server, only under /__fake/*):
   POST /__fake/emit   {"event": "camera.motion", "data": {...}}   -> push to S-1 stream
@@ -37,16 +38,44 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-ALL_PERMS = ["view_stream", "talk", "console", "modules", "config", "files",
-             "recording", "snapshot", "motion", "cast", "feeder"]
-CALL_PERMS = {"fishfeeder": "feeder", "googlecast": "cast", "webui": "config"}
-CAMERA_PERMS = {"get_mode": "view_stream", "get_status_info": "view_stream",
-                "take_snapshot": "snapshot", "start_recording": "recording",
-                "stop_recording": "recording", "is_recording": "recording",
-                "save_clip": "recording", "clip_status": "view_stream",
-                "audio_status": "view_stream",
-                "camera_controls": "config", "set_controls": "config",
-                "speakers": "config", "speaker_test": "config"}
+# Rights and roles like in the server's webui/rights.py. read, config and modules may be for one module: "read:camera".
+ALL_PERMS = ["read", "config", "modules", "view_stream", "talk", "recording", "snapshot", "motion", "files_view",
+             "files", "feeder", "cast", "logs", "system", "console", "admin"]
+PART_OF = {"read": ("config", "modules"), "files_view": ("files",), "logs": ("console",), "system": ("console",)}
+ROLES = {"read": ["read", "view_stream", "files_view"],
+         "editor": ["read", "config", "view_stream", "files_view", "logs"], "admin": ALL_PERMS, "default": []}
+CALL_PERMS = {module: {m: needs.split() for needs, methods in rights.items() for m in methods.split()}
+              for module, rights in {
+    "camera": {"view_stream read:camera": "get_mode get_status_info clip_status audio_status",
+               "read:camera": "camera_controls speakers", "config:camera": "set_controls apply_controls",
+               "talk modules:camera": "speaker_test", "snapshot": "take_snapshot",
+               "recording": "start_recording stop_recording is_recording save_clip", "motion": "set_mode toggle_mode"},
+    "fishfeeder": {"feeder read:fishfeeder": "get_state get_history get_log next_feed",
+                   "feeder config:fishfeeder": "set_schedule set_params", "feeder": "feed_now stop_feeding"},
+    "media": {"read:media": "get_volume bt_get_volume playback_status current_song queue_list browse",
+              "modules:media": "play pause stop_playback next_track prev_track seek set_volume bt_set_volume set_random "
+                               "queue_play update_library"},
+    "automation": {"read:automation": "list_rules rule_commands list_switches",
+                   "config:automation": "add_rule update_rule toggle_rule remove_rule"},
+}.items()}
+
+
+def allows(have, *needs):
+    """Is at least one of *needs* among the rights somebody *has*?"""
+    for need in needs:
+        right, _, module = need.partition(":")
+        if any(r in have or module and f"{r}:{module}" in have for r in (right, *PART_OF.get(right, ()))):
+            return True
+    return False
+
+
+def expand(have):
+    """*have* with the rights that are a part of them."""
+    parts = [part + sep + module for part, wholes in PART_OF.items() for p in have
+             for right, sep, module in [p.partition(":")] if right in wholes]
+    return list(dict.fromkeys([*have, *parts]))
+
+
 SPEAKERS = [{"id": "bluez_output.AA_BB_CC_DD_EE_FF.1", "name": "JBL Flip", "kind": "bluetooth", "connected": True},
             {"id": "alsa_output.usb-Fake_DAC-00.analog-stereo", "name": "USB DAC", "kind": "usb", "connected": False}]
 # A part of the server's list (server/rpicore/modules/automation/commands.py), enough to try the rule editor.
@@ -138,7 +167,13 @@ class State:
         self.fan = False
         self.mytail = {"funnel": False, "lan": True, "exit": True}
         self.zones = []
-        self.stamp = False
+        self.stamp = {"timestamp": False, "timestamp_live": False}     # saved things, live picture
+        self.roles = {}                 # changed roles
+        self.devices = {"127.0.0.1": {"role": args.role, "label": "Test"},
+                        "192.168.1.50": {"role": "admin", "label": "Admin"}}
+        if args.perms is not None:
+            self.devices["127.0.0.1"].update(role="custom", perms=[p for p in args.perms.split(",") if p])
+        self.default_role = "default"
         self.speaker = ""               # "" = automatic
         self.rules = []
         self.switches = []
@@ -174,10 +209,35 @@ class State:
                 except queue.Full:
                     self.subs.remove(q)
 
-    def perms_for(self, _ip):
-        if self.args.perms is not None:
-            return [p for p in self.args.perms.split(",") if p]
-        return ALL_PERMS[:] if self.args.mode == "login_only" else []
+    def role_of(self, ip):
+        return self.devices.get(ip, {}).get("role", self.default_role)
+
+    def perms_for(self, ip):
+        role = self.role_of(ip)
+        if role == "custom":
+            return self.devices[ip].get("perms", [])
+        return ALL_PERMS[:] if self.args.mode == "login_only" else self.roles.get(role, ROLES[role])
+
+    def acl(self, action, body):
+        """POST /api/acl/<action>"""
+        role, ip = body.get("role"), body.get("ip")
+        if action == "role":
+            self.roles.pop(role, None)
+            if body.get("perms") is not None:
+                self.roles[role] = list(dict.fromkeys([*body["perms"], *(["admin"] if role == "admin" else [])]))
+        elif action == "meta":
+            self.args.mode = body.get("mode") or self.args.mode
+            self.default_role = body.get("default_role") or self.default_role
+        elif ip not in self.devices:
+            return {"ok": False, "error": "IP not found"}
+        elif action in ("set", "delete") and role != "admin" and not any(
+                d["role"] == "admin" for k, d in self.devices.items() if k != ip):
+            return {"ok": False, "error": "Je to poslední Admin."}
+        elif action == "delete":
+            del self.devices[ip]
+        else:
+            self.devices[ip].update({k: v for k, v in body.items() if k in ("role", "perms", "label")})
+        return {"ok": True}
 
 
 def make_handler(st: State):
@@ -233,10 +293,13 @@ def make_handler(st: State):
                 raise ValueError("expected object")
             return d
 
-        def _perm(self, perm):
-            if perm in st.perms_for(self.client_address[0]):
+        def _perm(self, *needs):
+            """One of *needs* is enough."""
+            if allows(st.perms_for(self.client_address[0]), *needs):
                 return True
-            self._json({"ok": False, "error": f"Nemáš oprávnění: {perm}", "perm": perm}, 403)
+            perm, _, module = needs[0].partition(":")
+            self._json({"ok": False, "error": f"Nemáš oprávnění: {perm}", "perm": perm,
+                        **({"module": module} if module else {})}, 403)
             return False
 
         # ── GET ──
@@ -256,19 +319,20 @@ def make_handler(st: State):
             if p == "/api/status":
                 return self._json(self._status())
             if p == "/api/logs":
-                if not self._perm("console"):
+                if not self._perm("logs"):
                     return
                 return self._json({"lines": ["2026-11-30 19:00:00 INFO     rpicore.camera: Motion detected! (diff=900 bytes)"]})
             if p == "/api/logs/stream":
-                if not self._perm("console"):
+                if not self._perm("logs"):
                     return
                 return self._sse(lambda: iter(()), heartbeat_only=True)
             if p.startswith("/api/config/"):
-                if not self._perm("config"):
+                name = p.rsplit("/", 1)[-1]
+                if not self._perm("admin" if name == "webui" else f"read:{name}"):
                     return
-                return self._json(self._config(p.rsplit("/", 1)[-1]))
+                return self._json(self._config(name))
             if p == "/api/files":
-                if not self._perm("files"):
+                if not self._perm("files_view"):
                     return
                 return self._json({"files": [{"name": "snap_20261130_190102.jpg",
                                               "path": "/home/pi/snapshots/snap_20261130_190102.jpg",
@@ -276,7 +340,7 @@ def make_handler(st: State):
                                               "mtime": time.time(), "ext": ".jpg"}],
                                    "folder": "/home/pi/snapshots", "count": 1, "total_str": "40 KB"})
             if p == "/api/files/download":
-                if not self._perm("files"):
+                if not self._perm("files_view"):
                     return
                 return self._send(200, "image/jpeg", JPEGS[0])
             if p in ("/rpicore/snapshot", "/camera-snapshot"):
@@ -288,11 +352,24 @@ def make_handler(st: State):
                     return
                 return self._mjpeg()
             if p == "/api/wol/devices":
+                if not self._perm("read:network"):
+                    return
                 return self._json({"devices": []})
+            if p == "/api/acl":
+                if not self._perm("admin"):
+                    return
+                now = time.strftime("%Y-%m-%dT%H:%M:%S")
+                return self._json({
+                    "ok": True, "all_perms": ALL_PERMS, "meta": {"mode": st.args.mode, "default_role": st.default_role},
+                    "has_admin": any(d["role"] == "admin" for d in st.devices.values()),
+                    "entries": [{"ip": ip, "last_seen": now, "count": 1, **d} for ip, d in st.devices.items()],
+                    "roles": {r: {"perms": st.roles.get(r, perms), "changed": r in st.roles} for r, perms in ROLES.items()},
+                    "scopes": {m: ["read", "modules"] if m in ("dev", "storage", "tailscale", "tunnel")
+                               else ["read", "config", "modules"] for m in st.available if m != "webui"}})
             if p == "/api/events/stream" and st.args.with_s1:
                 return self._events(qs)
             if p == "/api/media/cover" and st.args.with_s2:
-                if not self._perm("modules"):
+                if not self._perm("read:media"):
                     return
                 return self._send(200, "image/png", PNG, [("Cache-Control", "public, max-age=86400")])
             return self._json({"ok": False, "error": "not found"}, 404)
@@ -341,9 +418,9 @@ def make_handler(st: State):
             if p == "/api/call":
                 return self._call(body)
             if p == "/api/module":
-                if not self._perm("modules"):
-                    return
                 name, act = body.get("module", ""), body.get("action", "")
+                if not self._perm(f"modules:{name}"):
+                    return
                 if name == "webui" and act in ("stop", "disable"):
                     return self._json({"ok": False, "error": "Web UI nejde vypnout z webu (odřízl bys se)."})
                 if act in ("start", "restart", "enable"):
@@ -358,7 +435,7 @@ def make_handler(st: State):
                     return self._json({"ok": False, "error": f"unknown: {act}"})
                 return self._json({"ok": True})
             if p == "/api/server":
-                if not self._perm("modules"):
+                if not self._perm("system"):
                     return
                 if body.get("action") == "restart":
                     with st.lock:
@@ -384,14 +461,22 @@ def make_handler(st: State):
                     return
                 return self._json({"ok": True, "path": "/home/pi/snapshots/snap_20261130_190102.jpg"})
             if p.startswith("/api/config/"):
-                if not self._perm("config"):
+                name = p.rsplit("/", 1)[-1]
+                stamps = {k: v for k, v in body.items() if name == "camera" and k in st.stamp}
+                if (stamps or name == "webui") and not self._perm("admin"):
                     return
-                if p.endswith("/camera") and "motion.zones" in body:
-                    st.zones = body["motion.zones"]
-                if p.endswith("/camera"):
-                    st.stamp = body.get("timestamp", st.stamp)
+                if body.keys() - stamps.keys() and not self._perm(f"config:{name}"):
+                    return
+                if name == "camera":
+                    st.stamp.update(stamps)
+                    st.zones = body.get("motion.zones", st.zones)
                     st.speaker = body.get("intercom.device", st.speaker)
                 return self._json({"ok": True})
+            if p.startswith("/api/acl/"):
+                if not self._perm("admin"):
+                    return
+                with st.lock:
+                    return self._json(st.acl(p.rsplit("/", 1)[-1], body))
             if p == "/api/files/delete":
                 if not self._perm("files"):
                     return
@@ -403,7 +488,7 @@ def make_handler(st: State):
                     return
                 return self._json({"ok": True, "stdout": "", "stderr": "", "exit_code": 0})
             if p == "/api/system":
-                if not self._perm("console"):
+                if not self._perm("system"):
                     return
                 return self._json(self._system(body))
             return self._json({"ok": False, "error": "not found"}, 404)
@@ -438,11 +523,12 @@ def make_handler(st: State):
                            "ram_percent": 41.0, "candidates": [], "auto_stop": False},
                 "host": {"hostname": "fake-rpi", "time": time.strftime("%Y-%m-%d %H:%M:%S"),
                          "uptime_s": int(time.time() - st.started), "ip": "192.168.1.50"},
-                "perms": perms, "is_admin": False, "client_ip": self.client_address[0],
+                "perms": expand(perms), "role": st.role_of(self.client_address[0]), "is_admin": False,
+                "client_ip": self.client_address[0],
             }
-            if "feeder" in perms:
+            if allows(perms, "feeder", "read:fishfeeder"):
                 out["feeder"] = self._feeder_state()
-            if "modules" in perms:
+            if allows(perms, "read:media"):
                 out["media"] = self._media_state()
             return out
 
@@ -479,15 +565,13 @@ def make_handler(st: State):
                                                            "cooldown": 5, "record": False, "zones": st.zones},
                         "clips": {"pre_seconds": 15, "post_seconds": 15},
                         "audio": {"enabled": False, "gain": 70}, "resolution": [640, 480], "fps": 15,
-                        "intercom": {"device": st.speaker}, "timestamp": st.stamp}
+                        "intercom": {"device": st.speaker}, **st.stamp}
             return {}
 
         def _call(self, body):
             mod, meth = body.get("module", ""), body.get("method", "")
             args = body.get("args", []) or []
-            perm = (CAMERA_PERMS.get(meth, "motion") if mod == "camera"
-                    else CALL_PERMS.get(mod, "modules"))
-            if not self._perm(perm):
+            if not self._perm(*CALL_PERMS.get(mod, {}).get(meth, ("console",))):
                 return
             if mod not in st.modules:
                 return self._json({"ok": False, "error": f"Modul '{mod}' není načtený"})
@@ -643,7 +727,8 @@ def make_handler(st: State):
                         "clip": {"active": False, "remaining_s": 0.0, "buffered_s": 15.0},
                         "audio": {"enabled": False, "running": False, "error": "", "listeners": 0,
                                   "gain": 70},
-                        "intercom": {"active": False}, "timestamp": {"on": st.stamp, "supported": None},
+                        "intercom": {"active": False}, "config": self._config("camera"),
+                        "timestamp": {"on": st.stamp["timestamp"], "live": st.stamp["timestamp_live"], "supported": None},
                         "stream_token": "FAKE-SECRET-TOKEN"}   # real server leaks this too
             raise RuntimeError(f"Metoda '{meth}' není dostupná")
 
@@ -765,7 +850,8 @@ def main():
     ap.add_argument("--port", type=int, default=8888)
     ap.add_argument("--password", default="rpicore")
     ap.add_argument("--mode", choices=["login_only", "acl"], default="login_only")
-    ap.add_argument("--perms", default=None, help="override perms, comma separated (empty = none)")
+    ap.add_argument("--role", choices=list(ROLES), default="default", help="role of the client in --mode acl")
+    ap.add_argument("--perms", default=None, help="rights of its own, comma separated (empty = none)")
     ap.add_argument("--feed-seconds", type=float, default=6.0)
     ap.add_argument("--with-s1", action="store_true")
     ap.add_argument("--with-s2", action="store_true")

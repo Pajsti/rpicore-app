@@ -18,16 +18,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.VpnLock
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHost
 import cz.rpicore.app.ui.i18n.Text
 import cz.rpicore.app.ui.rememberActions
 import cz.rpicore.app.ui.rememberAppScope
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +55,10 @@ import cz.rpicore.app.ui.components.Note
 import cz.rpicore.app.ui.components.NoteKind
 import cz.rpicore.app.ui.components.SectionCard
 import cz.rpicore.app.ui.components.ToggleRow
+import cz.rpicore.app.ui.guard.Button
+import cz.rpicore.app.ui.guard.FilterChip
+import cz.rpicore.app.ui.guard.OutlinedButton
+import cz.rpicore.app.ui.guard.TextButton
 import cz.rpicore.app.ui.theme.LocalSemantic
 import kotlinx.coroutines.launch
 
@@ -114,7 +114,8 @@ fun ServersScreen() {
         status?.let { s ->
             KeyValue("Server", raw(s.host.hostname))
             KeyValue("Tvoje IP", s.clientIp, mono = true)
-            KeyValue("Oprávnění", if (s.isAdmin) "admin (vše)" else s.perms.joinToString { Perm.LABELS[it] ?: it }.ifBlank { "žádná – nastavíš je v Přístupu" })
+            s.role?.let { KeyValue("Role", it.label) }
+            KeyValue("Oprávnění", if (s.perms.containsAll(Perm.ALL)) "všechna" else rightsText(s.perms).ifEmpty { "žádná – nastavíš je v Přístupu" })
         }
         KeyValue("Přihlášení", when (auth) {
             AuthState.Ok -> "OK"; AuthState.NeedPassword -> "chybí heslo"; AuthState.InvalidPassword -> "heslo odmítnuto"
